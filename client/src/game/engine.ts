@@ -490,14 +490,23 @@ export class Engine {
       const fov = 64 + speed * 0.11 + (s.boostTicks > 0 ? 9 : 0);
       cam.fov += (fov - cam.fov) * Math.min(1, dt * 4);
     } else {
-      // Attract: slow orbit around the leading ghost, or the gate when there is none.
+      // Attract: a drone shot behind the leading ghost that slowly swings from side to side.
       const g = this.ghosts[0];
       const center = g ? g.car.root.position.clone() : new THREE.Vector3(track.x[0], track.y[0], track.z[0]);
-      const a = this.time * 0.12;
-      const target = center.clone().add(new THREE.Vector3(Math.sin(a) * 18, 5.5 + Math.sin(this.time * 0.2) * 1.5, Math.cos(a) * 18));
-      this.camPos.lerp(target, Math.min(1, dt * 1.8));
-      this.camLook.lerp(center.clone().add(new THREE.Vector3(0, 1.2, 0)), Math.min(1, dt * 3));
-      cam.fov += (52 - cam.fov) * Math.min(1, dt * 2);
+      const h = g ? g.car.root.rotation.y : 0;
+      const fwd = new THREE.Vector3(Math.sin(h), 0, Math.cos(h));
+      const side = new THREE.Vector3(fwd.z, 0, -fwd.x);
+      const swing = Math.sin(this.time * 0.18);
+      const target = center
+        .clone()
+        .addScaledVector(fwd, -11 + Math.cos(this.time * 0.11) * 3)
+        .addScaledVector(side, swing * 9)
+        .add(new THREE.Vector3(0, 4.2 + Math.sin(this.time * 0.23) * 1.2, 0));
+      this.camPos.lerp(target, Math.min(1, dt * 2.2));
+      // Look a little ahead and to the right so the car sits clear of the left-hand menu.
+      const look = center.clone().addScaledVector(fwd, 6).addScaledVector(side, 3.5).add(new THREE.Vector3(0, 1.4, 0));
+      this.camLook.lerp(look, Math.min(1, dt * 4));
+      cam.fov += (56 - cam.fov) * Math.min(1, dt * 2);
     }
     cam.updateProjectionMatrix();
     cam.position.copy(this.camPos);

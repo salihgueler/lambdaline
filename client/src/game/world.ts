@@ -98,7 +98,7 @@ const roadFragment = /* glsl */ `
     // Start/finish checkers across 0..4 m.
     float sl = s < 4.0 ? 1.0 : (s > uLength - 0.5 ? 1.0 : 0.0);
     float ck = mod(floor(u * 16.0) + floor(s / 1.0), 2.0);
-    col = mix(col, vec3(ck * 1.4), sl);
+    col = mix(col, vec3(0.04 + ck * 0.5), sl);
 
     float fog = 1.0 - exp(-uFogDensity * uFogDensity * vFog * vFog);
     gl_FragColor = vec4(mix(col, uFog, fog), 1.0);
@@ -137,8 +137,9 @@ const padFragment = /* glsl */ `
     float c = fract(p.y * 3.0 - abs(p.x - 0.5) * 1.6 - uTime * 2.2);
     float chev = smoothstep(0.0, 0.08, c) * smoothstep(0.5, 0.38, c);
     float border = max(smoothstep(0.06, 0.0, min(p.x, 1.0 - p.x)), smoothstep(0.04, 0.0, min(p.y, 1.0 - p.y)));
-    float a = max(chev * 0.95, border) ;
-    gl_FragColor = vec4(uColor * (0.4 + 2.2 * a), 0.25 + 0.75 * a);
+    float a = max(chev * 0.85, border);
+    // Kept under the bloom threshold's sweet spot so the pad reads as a glow, not a flare.
+    gl_FragColor = vec4(uColor * (0.18 + 0.95 * a), 0.18 + 0.6 * a);
     #include <colorspace_fragment>
   }
 `;

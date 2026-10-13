@@ -9,7 +9,12 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5173,
     strictPort: true,
-    proxy: { '/api': { target: 'http://127.0.0.1:8787', changeOrigin: false } },
+    // GHOSTLINE_API points the dev server at a deployed endpoint instead of the local API.
+    proxy: {
+      '/api': process.env.GHOSTLINE_API
+        ? { target: process.env.GHOSTLINE_API, changeOrigin: true, secure: true }
+        : { target: 'http://127.0.0.1:8787', changeOrigin: false },
+    },
   },
   preview: { host: '127.0.0.1' },
   build: {
