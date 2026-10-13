@@ -91,8 +91,8 @@ wait_active() {
 }
 
 for r in $REPLICAS; do
-  existing=$(aws dynamodb describe-table --table-name "$TABLE" --region "$HOME_REGION" --query "Table.Replicas[?RegionName=='$r'] | length(@)" --output text)
-  if [ "$existing" = "0" ]; then
+  existing=$(aws dynamodb describe-table --table-name "$TABLE" --region "$HOME_REGION" --query "Table.Replicas[].RegionName" --output text)
+  if ! printf '%s\n' "$existing" | tr '\t' '\n' | grep -qx "$r"; then
     wait_active
     aws dynamodb update-table --table-name "$TABLE" --region "$HOME_REGION" \
       --replica-updates "[{\"Create\":{\"RegionName\":\"$r\"}}]" >/dev/null
