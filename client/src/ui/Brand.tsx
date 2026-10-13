@@ -1,0 +1,81 @@
+import { useMemo } from 'react';
+import type { Track } from '../../../shared/track.ts';
+
+/** The brand mark: a closed racing line with a ghost chasing the signal. */
+export function Logo({ size = 46 }: { size?: number }) {
+  return (
+    <svg viewBox="0 0 48 48" width={size} height={size} aria-hidden="true">
+      <defs>
+        <linearGradient id="lg" x1="0" x2="1">
+          <stop offset="0" stopColor="#7df9ff" stopOpacity="0.1" />
+          <stop offset="1" stopColor="#7df9ff" />
+        </linearGradient>
+      </defs>
+      <path d="M8 30c0-12 9-22 20-22 8 0 12 5 12 11 0 9-9 11-15 11-5 0-7 3-7 6 0 3 3 5 8 5" fill="none" stroke="url(#lg)" strokeWidth="3" strokeLinecap="round" />
+      <path d="M26 41c6 0 13-3 14-9" fill="none" stroke="#ff6a2b" strokeWidth="3" strokeLinecap="round" />
+      <circle cx="40" cy="32" r="3.2" fill="#ff6a2b" />
+      <circle cx="28" cy="8" r="2.2" fill="#7df9ff" />
+    </svg>
+  );
+}
+
+interface MinimapProps {
+  track: Track;
+  player?: [number, number] | null;
+  ghosts?: Array<{ x: number; z: number; self: boolean }>;
+  animated?: boolean;
+}
+
+/** North-up track outline with live racer dots. */
+export function Minimap({ track, player, ghosts = [], animated }: MinimapProps) {
+  const view = useMemo(() => {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (let i = 0; i < track.n; i++) {
+      minX = Math.min(minX, track.x[i]);
+      maxX = Math.max(maxX, track.x[i]);
+      minZ = Math.min(minZ, track.z[i]);
+      maxZ = Math.max(maxZ, track.z[i]);
+    }
+    const span = Math.max(maxX - minX, maxZ - minZ);
+    const scale = 100 / span;
+    const ox = (100 - (maxX - minX) * scale) / 2;
+    const oz = (100 - (maxZ - minZ) * scale) / 2;
+    // Mirror x so the map matches the chase camera's left/right.
+    const map = (x: number, z: number): [number, number] => [100 - (ox + (x - minX) * scale), 100 - (oz + (z - minZ) * scale)];
+    let d = '';
+    for (let i = 0; i <= track.n; i += 3) {
+      const [x, y] = map(track.x[i % track.n], track.z[i % track.n]);
+      d += `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`;
+    }
+    d += 'Z';
+    const start = map(track.x[0], track.z[0]);
+    return { d, map, start };
+  }, [track]);
+
+  return (
+    <svg viewBox="-6 -6 112 112" role="img" aria-label="Track map">
+      <path d={view.d} fill="none" stroke="rgba(125,249,255,0.12)" strokeWidth="7" strokeLinejoin="round" />
+      <path
+        d={view.d}
+        fill="none"
+        stroke="rgba(125,249,255,0.75)"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+        strokeDasharray={animated ? '6 4' : undefined}
+        style={animated ? { animation: 'dash 6s linear infinite' } : undefined}
+      />
+      <rect x={view.start[0] - 2.5} y={view.start[1] - 2.5} width="5" height="5" fill="#ff6a2b" transform={`rotate(45 ${view.start[0]} ${view.start[1]})`} />
+      {ghosts.map((g, i) => {
+        const [x, y] = view.map(g.x, g.z);
+        return <circle key={i} cx={x} cy={y} r="2.6" fill={g.self ? '#c8a6ff' : '#7df9ff'} opacity="0.9" />;
+      })}
+      {player && (
+        <circle cx={view.map(player[0], player[1])[0]} cy={view.map(player[0], player[1])[1]} r="3.6" fill="#ff6a2b" stroke="#fff" strokeWidth="0.8" />
+      )}
+      <style>{'@keyframes dash { to { stroke-dashoffset: -100; } }'}</style>
+    </svg>
+  );
+}

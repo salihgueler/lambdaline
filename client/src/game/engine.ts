@@ -1,0 +1,607 @@
+/**
+ * Game engine: owns the renderer, the fixed-step simulation loop, the player,
+ * the ghosts and the camera. React only talks to it through this class and
+ * the HUD snapshots it emits.
+ */
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { encodeInputs } from '../../../shared/codec.ts';
+import { pacerInput } from '../../../shared/pacer.ts';
+import { DT, MAX_TICKS, TICK_RATE, cloneState, initialState, step, type CarState } from '../../../shared/sim.ts';
+import { LAPS, generateTrack, type Track } from '../../../shared/track.ts';
+import { Sound } from './audio.ts';
+import { buildCar, type Car } from './car.ts';
+import { Sparks, Trail, buildPost, type Post } from './effects.ts';
+import { Controls } from './input.ts';
+import { COLORS } from './palette.ts';
+import { nameTag } from './textures.ts';
+import { buildSky, buildTrack, surfaceAt, type World } from './world.ts';
+
+export type Mode = 'loading' | 'attract' | 'countdown' | 'race' | 'finished' | 'paused';
+
+export interface GhostData {
+  playerId: string;
+  name: string;
+  ticks: number;
+  rank: number;
+  inputs: Uint8Array;
+  self?: boolean;
+}
+
+export interface HudState {
+  mode: Mode;
+  tick: number;
+  lap: number;
+  laps: number;
+  lapTicks: number[];
+  speedKmh: number;
+  boost: number;
+  driftTier: number;
+  delta: number | null;
+  deltaVs: string | null;
+  position: number;
+  racers: number;
+  countdown: number;
+  wall: boolean;
+  player: [number, number] | null;
+  ghosts: Array<{ x: number; z: number; self: boolean; name: string }>;
+  attractName: string | null;
+}
+
+export interface FinishResult {
+  ticks: number;
+  lapTicks: number[];
+  inputs: Uint8Array;
+  encoded: string;
+}
+
+export interface EngineCallbacks {
+  onHud(h: HudState): void;
+  onFinish(r: FinishResult): void;
+  onModeChange(m: Mode): void;
+}
+
+interface GhostRunner {
+  data: GhostData;
+  car: Car;
+  tag: THREE.Sprite;
+  trail: Trail;
+  state: CarState;
+  prev: CarState;
+  /** Progress per tick, made monotonic, for the live delta. */
+  progress: Float32Array;
+}
+
+const FOG = new THREE.Color(0x18122c);
+const FOG_DENSITY = 0.0017;
+const DRIFT_TIERS = [36, 78, 126];
+
+export class Engine {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly camera = new THREE.PerspectiveCamera(64, 1, 0.1, 9000);
+  private readonly post: Post;
+  private readonly sky: { update(t: number): void };
+  private readonly sparks = new Sparks();
+  private readonly controls = new Controls();
+  readonly sound: Sound;
+  private world: World | null = null;
+  private track: Track | null = null;
+  private player: Car;
+  private playerTrails: Trail[];
+  private ghosts: GhostRunner[] = [];
+  private state: CarState | null = null;
+  private prev: CarState | null = null;
+  private inputs: number[] = [];
+  private mode: Mode = 'loading';
+  private pausedFrom: Mode = 'race';
+  private acc = 0;
+  private last = performance.now();
+  private time = 0;
+  private countdownLeft = 0;
+  private lastCount = 0;
+  private hudClock = 0;
+  private frame = 0;
+  private raf = 0;
+  private attractTick = 0;
+  private camPos = new THREE.Vector3(0, 60, -120);
+  private camLook = new THREE.Vector3();
+  private shake = 0;
+  private lastLap = 0;
+  private lastBoost = 0;
+  private lastPad = 999;
+  autopilot = false;
+
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly cb: EngineCallbacks,
+    muted: boolean,
+  ) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 0.95;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.scene.background = FOG.clone();
+    this.scene.fog = new THREE.FogExp2(FOG, FOG_DENSITY);
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.45;
+    pmrem.dispose();
+
+    this.scene.add(new THREE.HemisphereLight(0x7f9cff, 0x1a0f22, 0.9));
+    const moon = new THREE.DirectionalLight(0xffc6a8, 2.2);
+    moon.position.set(-600, 260, -780);
+    this.scene.add(moon);
+    const rim = new THREE.DirectionalLight(0x7df9ff, 0.9);
+    rim.position.set(400, 120, 500);
+    this.scene.add(rim);
+
+    this.sky = buildSky(this.scene, FOG);
+    this.scene.add(this.sparks.points);
+
+    this.player = buildCar('player');
+    this.scene.add(this.player.root);
+    this.playerTrails = this.player.thrusters.map(() => new Trail(30, 0.11, COLORS.signal, 0.7));
+    for (const t of this.playerTrails) this.scene.add(t.mesh);
+
+    this.post = buildPost(this.renderer, this.scene, this.camera);
+    this.sound = new Sound(muted);
+    this.resize();
+    window.addEventListener('resize', this.resize);
+    window.addEventListener('keydown', this.onKey);
+    this.raf = requestAnimationFrame(this.loop);
+  }
+
+  dispose(): void {
+    cancelAnimationFrame(this.raf);
+    window.removeEventListener('resize', this.resize);
+    window.removeEventListener('keydown', this.onKey);
+    this.controls.dispose();
+    this.world?.dispose();
+    this.renderer.dispose();
+  }
+
+  get currentMode(): Mode {
+    return this.mode;
+  }
+
+  setTouch(bits: number): void {
+    this.controls.touch = bits;
+  }
+
+  private setMode(m: Mode): void {
+    this.mode = m;
+    this.cb.onModeChange(m);
+  }
+
+  private readonly resize = () => {
+    const w = this.canvas.clientWidth || window.innerWidth;
+    const h = this.canvas.clientHeight || window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.post.setSize(w, h);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.sparks.resize(h);
+  };
+
+  private readonly onKey = (e: KeyboardEvent) => {
+    if (e.target instanceof HTMLInputElement) return;
+    if (e.code === 'KeyR' && (this.mode === 'race' || this.mode === 'finished' || this.mode === 'countdown')) {
+      this.startRace();
+    } else if (e.code === 'Escape' || e.code === 'KeyP') {
+      if (this.mode === 'race' || this.mode === 'countdown') {
+        this.pausedFrom = this.mode;
+        this.setMode('paused');
+      } else if (this.mode === 'paused') {
+        this.resume();
+      }
+    }
+  };
+
+  resume(): void {
+    if (this.mode !== 'paused') return;
+    this.last = performance.now();
+    this.setMode(this.pausedFrom);
+  }
+
+  setCircuit(seed: number, label: string): Track {
+    if (this.world) {
+      this.scene.remove(this.world.group);
+      this.world.dispose();
+    }
+    const track = generateTrack(seed);
+    this.track = track;
+    this.world = buildTrack(track, label, FOG, FOG_DENSITY);
+    this.scene.add(this.world.group);
+    this.state = initialState(track);
+    this.prev = cloneState(this.state);
+    return track;
+  }
+
+  /** Replace the set of ghosts (used for both attract mode and racing). */
+  setGhosts(list: GhostData[]): void {
+    for (const g of this.ghosts) {
+      this.scene.remove(g.car.root, g.tag, g.trail.mesh);
+    }
+    this.ghosts = [];
+    const track = this.track;
+    if (!track) return;
+    list.forEach((data, i) => {
+      const color = data.self ? 0xc8a6ff : i === 0 ? COLORS.ghost : COLORS.ghostDeep;
+      const car = buildCar('ghost', color);
+      const tag = nameTag(data.self ? `YOU · ${data.name}` : `#${data.rank} ${data.name}`, fmt(data.ticks), data.self ? '#c8a6ff' : '#7df9ff');
+      const trail = new Trail(26, 0.09, color, 0.5);
+      this.scene.add(car.root, tag, trail.mesh);
+      const progress = progressCurve(track, data.inputs);
+      const state = initialState(track);
+      this.ghosts.push({ data, car, tag, trail, state, prev: cloneState(state), progress });
+    });
+  }
+
+  startAttract(): void {
+    if (!this.track) return;
+    this.attractTick = 0;
+    this.resetGhosts();
+    this.player.root.visible = false;
+    for (const t of this.playerTrails) t.mesh.visible = false;
+    this.setMode('attract');
+  }
+
+  startRace(): void {
+    if (!this.track) return;
+    this.sound.unlock();
+    this.state = initialState(this.track);
+    this.prev = cloneState(this.state);
+    this.inputs = [];
+    this.acc = 0;
+    this.countdownLeft = 3.2;
+    this.lastCount = 4;
+    this.lastLap = 0;
+    this.lastBoost = 0;
+    this.lastPad = 999;
+    this.resetGhosts();
+    this.player.root.visible = true;
+    for (const t of this.playerTrails) {
+      t.mesh.visible = true;
+      t.reset();
+    }
+    // Snap the camera behind the grid.
+    const s = this.state;
+    const fx = Math.sin(s.heading);
+    const fz = Math.cos(s.heading);
+    this.camPos.set(s.x - fx * 9, 4, s.z - fz * 9);
+    this.camLook.set(s.x + fx * 6, 1, s.z + fz * 6);
+    this.last = performance.now();
+    this.setMode('countdown');
+  }
+
+  private resetGhosts(): void {
+    if (!this.track) return;
+    for (const g of this.ghosts) {
+      g.state = initialState(this.track);
+      g.prev = cloneState(g.state);
+      g.trail.reset();
+    }
+  }
+
+  private readonly loop = (now: number) => {
+    this.raf = requestAnimationFrame(this.loop);
+    const frameDt = Math.min((now - this.last) / 1000, 0.1);
+    this.last = now;
+    this.time += frameDt;
+    this.frame++;
+    if (this.track && this.state && this.prev) this.tick(frameDt);
+    this.sky.update(this.time);
+    this.world?.update(this.time);
+    this.sparks.update(frameDt);
+    this.post.lens.uniforms.uTime.value = this.time;
+    this.post.composer.render(frameDt);
+  };
+
+  private tick(frameDt: number): void {
+    const track = this.track as Track;
+    if (this.mode === 'paused' || this.mode === 'loading') {
+      this.emitHud(frameDt, 0);
+      return;
+    }
+
+    if (this.mode === 'countdown') {
+      this.countdownLeft -= frameDt;
+      const n = Math.ceil(this.countdownLeft);
+      if (n !== this.lastCount && n >= 0) {
+        this.lastCount = n;
+        if (n > 0 && n <= 3) this.sound.blip(440, 0.18);
+        if (n === 0) this.sound.blip(880, 0.4);
+      }
+      if (this.countdownLeft <= 0) {
+        this.acc = 0;
+        this.setMode('race');
+      }
+    }
+
+    let alpha = 1;
+    if (this.mode === 'race' || this.mode === 'finished' || this.mode === 'attract') {
+      this.acc += frameDt;
+      let steps = 0;
+      while (this.acc >= DT && steps < 8) {
+        this.acc -= DT;
+        steps++;
+        this.fixedStep(track);
+      }
+      alpha = this.acc / DT;
+    }
+
+    this.render(track, alpha, frameDt);
+    this.emitHud(frameDt, alpha);
+  }
+
+  private fixedStep(track: Track): void {
+    const s = this.state as CarState;
+    if (this.mode === 'race' || this.mode === 'finished') {
+      this.prev = cloneState(s);
+      if (this.mode === 'race') {
+        // Demo mode (?demo) lets the autopilot drive, slightly faster than the Pacer.
+        const input = this.autopilot ? pacerInput(track, s, 1.12) : this.controls.read();
+        this.inputs.push(input);
+        step(track, s, input);
+        this.events(s);
+        if (s.finished) {
+          const inputs = Uint8Array.from(this.inputs.slice(0, s.finishTick));
+          this.sound.chord([523, 659, 784, 1047]);
+          this.setMode('finished');
+          this.cb.onFinish({ ticks: s.finishTick, lapTicks: s.lapTicks.slice(), inputs, encoded: encodeInputs(inputs) });
+        } else if (this.inputs.length >= MAX_TICKS) {
+          this.startRace();
+          return;
+        }
+      } else {
+        step(track, s, 0);
+      }
+    }
+    if (this.mode === 'attract') {
+      this.attractTick++;
+      const longest = Math.max(1, ...this.ghosts.map((g) => g.data.inputs.length));
+      if (this.attractTick > longest + TICK_RATE * 4) this.startAttract();
+    }
+    for (const g of this.ghosts) {
+      g.prev = cloneState(g.state);
+      const t = g.state.tick;
+      step(track, g.state, t < g.data.inputs.length ? g.data.inputs[t] : 0);
+    }
+  }
+
+  /** Sounds and particles for discrete things that happened this tick. */
+  private events(s: CarState): void {
+    if (s.lap > this.lastLap && s.lap >= 1 && !s.finished) {
+      this.sound.chord([660, 880]);
+    }
+    if (s.lap > this.lastLap) this.lastLap = s.lap;
+    if (s.boostTicks > this.lastBoost + 8) this.sound.whoosh();
+    this.lastBoost = s.boostTicks;
+    if (s.padTicks === 1 && this.lastPad > 1) this.shake = Math.max(this.shake, 0.25);
+    this.lastPad = s.padTicks;
+    if (s.wallTicks === 0) this.shake = Math.max(this.shake, 0.18);
+  }
+
+  private render(track: Track, alpha: number, dt: number): void {
+    const banks = (this.world as World).banks;
+    const s = this.state as CarState;
+    const p = this.prev as CarState;
+    const racing = this.mode === 'race' || this.mode === 'finished' || this.mode === 'countdown';
+
+    if (racing) {
+      place(this.player, track, banks, p, s, alpha, this.time);
+      const throttle = this.mode === 'race' && this.inputs.length > 0 ? this.inputs[this.inputs.length - 1] & 1 : 0;
+      const boost = s.boostTicks > 0 ? 1 : 0;
+      this.player.update(this.time, throttle, boost, s.drifting ? 1 : 0);
+      this.updateTrails(this.player, this.playerTrails, 0.55 + Math.min(1, Math.abs(s.speed) / 60) * 0.6 + boost * 0.8);
+      this.emitSparks(s);
+    }
+
+    for (const g of this.ghosts) {
+      place(g.car, track, banks, g.prev, g.state, alpha, this.time);
+      const gi = g.state.tick - 1;
+      const thr = gi >= 0 && gi < g.data.inputs.length ? g.data.inputs[gi] & 1 : 0;
+      g.car.update(this.time, thr, g.state.boostTicks > 0 ? 1 : 0, g.state.drifting ? 1 : 0);
+      g.tag.position.copy(g.car.root.position).add(new THREE.Vector3(0, 3.2, 0));
+      // Fade ghosts that sit right on top of the player so they don't block the view.
+      let op = 1;
+      if (racing) {
+        const d = g.car.root.position.distanceTo(this.player.root.position);
+        op = THREE.MathUtils.clamp((d - 2) / 10, 0.25, 1);
+      }
+      // Never let a ghost fill the lens.
+      const dc = g.car.root.position.distanceTo(this.camera.position);
+      op = Math.min(op, THREE.MathUtils.clamp((dc - 3) / 9, 0, 1));
+      g.car.root.visible = op > 0.02;
+      g.car.setOpacity(op);
+      g.tag.material.opacity = racing ? THREE.MathUtils.clamp((g.car.root.position.distanceTo(this.camera.position) - 8) / 20, 0, 1) : 1;
+      this.updateTrails(g.car, [g.trail], op);
+    }
+
+    this.updateCamera(track, s, dt, racing);
+    const speed = racing ? Math.abs(s.speed) / 92 : 0.2;
+    this.post.lens.uniforms.uSpeed.value = speed;
+    const boostTarget = racing && s.boostTicks > 0 ? 1 : 0;
+    const lb = this.post.lens.uniforms.uBoost;
+    lb.value += (boostTarget - lb.value) * Math.min(1, dt * 6);
+    if (this.mode === 'race' || this.mode === 'countdown') {
+      const input = this.mode === 'race' ? this.inputs[this.inputs.length - 1] ?? 0 : 0;
+      this.sound.drive(Math.abs(s.speed) / 92, input & 1, s.boostTicks > 0 ? 1 : 0, s.wallTicks < 2, true);
+    } else {
+      this.sound.drive(0, 0, 0, false, false);
+    }
+  }
+
+  private updateTrails(car: Car, trails: Trail[], intensity: number): void {
+    car.root.updateMatrixWorld();
+    car.thrusters.forEach((local, i) => {
+      const t = trails[i % trails.length];
+      if (trails.length === 1 && i > 0) return;
+      const w = local.clone();
+      if (trails.length === 1) w.x = 0;
+      t.push(car.body.localToWorld(w), intensity);
+    });
+  }
+
+  private emitSparks(s: CarState): void {
+    const root = this.player.root;
+    const back = new THREE.Vector3(0, 0.3, -2.4).applyMatrix4(root.matrixWorld);
+    const vel = new THREE.Vector3(Math.sin(s.heading), 0, Math.cos(s.heading)).multiplyScalar(s.speed * 0.6);
+    if (s.drifting) {
+      const tier = DRIFT_TIERS.filter((t) => s.driftTicks >= t).length;
+      const color = new THREE.Color(tier === 0 ? 0xffffff : tier === 1 ? 0x6fd3ff : tier === 2 ? 0xff6a2b : 0xd18cff);
+      for (const side of [-1.1, 1.1]) {
+        const pos = new THREE.Vector3(side, 0.1, -1.8).applyMatrix4(root.matrixWorld);
+        for (let k = 0; k < 2; k++) this.sparks.emit(pos, vel, color, 0.35 + tier * 0.12, 0.35, 1.2);
+      }
+    }
+    if (s.wallTicks === 0) {
+      const side = s.lateral > 0 ? 1.4 : -1.4;
+      const pos = new THREE.Vector3(side, 0.4, 0.6).applyMatrix4(root.matrixWorld);
+      for (let k = 0; k < 6; k++) this.sparks.emit(pos, vel, new THREE.Color(0xfff0b0), 0.3, 0.5, 2.2);
+    }
+    if (s.boostTicks > 0 && this.frame % 2 === 0) {
+      this.sparks.emit(back, vel.clone().multiplyScalar(0.2), new THREE.Color(COLORS.boost), 0.6, 0.25, 0.6);
+    }
+  }
+
+  private updateCamera(track: Track, s: CarState, dt: number, racing: boolean): void {
+    const cam = this.camera;
+    const k = 1 - Math.exp(-dt * (racing ? 7.5 : 1.6));
+    if (racing) {
+      const root = this.player.root;
+      const h = root.rotation.y - (this.state?.slip ?? 0) * 0.6;
+      const fx = Math.sin(h);
+      const fz = Math.cos(h);
+      const speed = Math.abs(s.speed);
+      const dist = 7.6 + speed * 0.03;
+      let target = new THREE.Vector3(root.position.x - fx * dist, root.position.y + 2.9 + speed * 0.006, root.position.z - fz * dist);
+      let look = new THREE.Vector3(root.position.x + fx * 7, root.position.y + 1.1, root.position.z + fz * 7);
+      if (this.mode === 'finished') {
+        const a = this.time * 0.35;
+        target = new THREE.Vector3(root.position.x + Math.sin(a) * 13, root.position.y + 4.5, root.position.z + Math.cos(a) * 13);
+        look = root.position.clone().add(new THREE.Vector3(0, 1, 0));
+      }
+      this.camPos.lerp(target, this.mode === 'finished' ? k * 0.25 : k);
+      this.camLook.lerp(look, Math.min(1, k * 1.6));
+      const fov = 64 + speed * 0.11 + (s.boostTicks > 0 ? 9 : 0);
+      cam.fov += (fov - cam.fov) * Math.min(1, dt * 4);
+    } else {
+      // Attract: slow orbit around the leading ghost, or the gate when there is none.
+      const g = this.ghosts[0];
+      const center = g ? g.car.root.position.clone() : new THREE.Vector3(track.x[0], track.y[0], track.z[0]);
+      const a = this.time * 0.12;
+      const target = center.clone().add(new THREE.Vector3(Math.sin(a) * 18, 5.5 + Math.sin(this.time * 0.2) * 1.5, Math.cos(a) * 18));
+      this.camPos.lerp(target, Math.min(1, dt * 1.8));
+      this.camLook.lerp(center.clone().add(new THREE.Vector3(0, 1.2, 0)), Math.min(1, dt * 3));
+      cam.fov += (52 - cam.fov) * Math.min(1, dt * 2);
+    }
+    cam.updateProjectionMatrix();
+    cam.position.copy(this.camPos);
+    if (this.shake > 0) {
+      cam.position.add(new THREE.Vector3((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake));
+      this.shake = Math.max(0, this.shake - dt * 1.4);
+    }
+    cam.lookAt(this.camLook);
+  }
+
+  private emitHud(dt: number, _alpha: number): void {
+    this.hudClock += dt;
+    if (this.hudClock < 1 / 20) return;
+    this.hudClock = 0;
+    const track = this.track;
+    const s = this.state;
+    if (!track || !s) return;
+    const racing = this.mode !== 'attract' && this.mode !== 'loading';
+    let delta: number | null = null;
+    let deltaVs: string | null = null;
+    const ref = this.ghosts[0];
+    if (racing && ref && s.tick > 30 && s.progress > 0) {
+      const tg = tickAtProgress(ref.progress, s.progress);
+      if (tg >= 0) {
+        delta = (s.tick - tg) / TICK_RATE;
+        deltaVs = ref.data.self ? 'YOUR BEST' : ref.data.name;
+      }
+    }
+    const ahead = this.ghosts.filter((g) => g.state.progress > s.progress).length;
+    const tier = s.drifting ? DRIFT_TIERS.filter((t) => s.driftTicks >= t).length : 0;
+    const attractGhost = this.ghosts[0];
+    this.cb.onHud({
+      mode: this.mode,
+      tick: s.tick,
+      lap: Math.max(1, Math.min(LAPS, s.lap + 1)),
+      laps: LAPS,
+      lapTicks: s.lapTicks.slice(),
+      speedKmh: Math.round(Math.abs(s.speed) * 3.6),
+      boost: Math.min(1, s.boostTicks / 84),
+      driftTier: tier,
+      delta,
+      deltaVs,
+      position: ahead + 1,
+      racers: this.ghosts.length + 1,
+      countdown: Math.max(0, Math.ceil(this.countdownLeft)),
+      wall: s.wallTicks < 3,
+      player: racing ? [s.x, s.z] : null,
+      ghosts: this.ghosts.map((g) => ({ x: g.state.x, z: g.state.z, self: !!g.data.self, name: g.data.name })),
+      attractName: this.mode === 'attract' && attractGhost ? `#${attractGhost.data.rank} ${attractGhost.data.name} · ${fmt(attractGhost.data.ticks)}` : null,
+    });
+  }
+}
+
+function fmt(ticks: number): string {
+  const ms = Math.round((ticks * 1000) / TICK_RATE);
+  return `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}`;
+}
+
+function lerpAngle(a: number, b: number, t: number): number {
+  let d = b - a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
+}
+
+/** Position a car between two sim states and lay it on the banked road. */
+function place(car: Car, track: Track, banks: Float32Array, p: CarState, s: CarState, alpha: number, time: number): void {
+  const x = p.x + (s.x - p.x) * alpha;
+  const z = p.z + (s.z - p.z) * alpha;
+  const heading = lerpAngle(p.heading, s.heading, alpha);
+  const slip = p.slip + (s.slip - p.slip) * alpha;
+  const surf = surfaceAt(track, s.idx, s.along, s.lateral, banks);
+  const j = (s.idx + 1) % track.n;
+  const segLen = Math.hypot(track.x[j] - track.x[s.idx], track.z[j] - track.z[s.idx]) || 1;
+  const slope = (track.y[j] - track.y[s.idx]) / segLen;
+  car.root.position.set(x, surf.y + 0.55, z);
+  car.root.rotation.set(0, heading + slip, 0);
+  const steerLean = (s.heading - p.heading) * 9;
+  car.body.rotation.set(-Math.atan(slope) * Math.cos(slip), 0, -(surf.bank + THREE.MathUtils.clamp(steerLean, -0.25, 0.25)) + Math.sin(time * 2.3) * 0.01);
+}
+
+/** Replay a ghost once to learn how far along it was at every tick. */
+function progressCurve(track: Track, inputs: Uint8Array): Float32Array {
+  const s = initialState(track);
+  const out = new Float32Array(inputs.length + 1);
+  let best = s.progress;
+  out[0] = best;
+  for (let t = 0; t < inputs.length && !s.finished; t++) {
+    step(track, s, inputs[t]);
+    if (s.progress > best) best = s.progress;
+    out[t + 1] = best;
+  }
+  for (let t = 1; t < out.length; t++) if (out[t] < out[t - 1]) out[t] = out[t - 1];
+  return out;
+}
+
+function tickAtProgress(curve: Float32Array, progress: number): number {
+  if (curve.length === 0 || curve[curve.length - 1] < progress) return -1;
+  let lo = 0;
+  let hi = curve.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (curve[mid] < progress) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
