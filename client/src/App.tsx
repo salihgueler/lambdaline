@@ -480,7 +480,7 @@ export function App() {
                       title="Follow in the background"
                       onClick={() => followGhost(e.playerId)}
                     >
-                      ◎
+                      <FollowIcon />
                     </button>
                     <button
                       type="button"
@@ -489,13 +489,13 @@ export function App() {
                       aria-label={`Race against ${e.name}`}
                       onClick={() => toggle(e.playerId)}
                     >
-                      {selection.includes(e.playerId) ? '◆' : ''}
+                      {selection.includes(e.playerId) ? <PickIcon /> : null}
                     </button>
                   </li>
                 ))}
               </ol>
               <div className="board-foot">
-                Times come from the server's replay of each run's inputs. <b>◆</b> races a ghost, <b>◎</b> follows it behind this menu. Pick as many as you like.
+                Times come from the server's replay of each run's inputs. <PickIcon /> races a ghost, <FollowIcon /> follows it behind this menu. Pick as many as you like.
               </div>
             </div>
           </aside>
@@ -634,6 +634,24 @@ function TouchButton({ bit, press, label, children }: { bit: number; press: (bit
     >
       {children}
     </button>
+  );
+}
+
+/** Board icons as SVG so they sit dead center in their buttons (font glyphs don't). */
+function FollowIcon() {
+  return (
+    <svg className="ico" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+      <circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="6" cy="6" r="1.7" fill="currentColor" />
+    </svg>
+  );
+}
+
+function PickIcon() {
+  return (
+    <svg className="ico" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+      <path d="M6 1.2 10.8 6 6 10.8 1.2 6Z" fill="currentColor" />
+    </svg>
   );
 }
 
