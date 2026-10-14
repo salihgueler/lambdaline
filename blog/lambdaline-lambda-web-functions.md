@@ -1,0 +1,257 @@
+# Keeping a racing leaderboard honest with AWS Lambda Web Functions
+
+This morning I drove three laps of the Großer Preis von Pankow in 1:00.617. That put me 18 seconds ahead of the Pacer, the autopilot that sets a reference time on every circuit, and at the top of the board. The board only means something if nobody can open the browser's developer tools and post 0:30.000 instead.
+
+So my browser never sends a lap time. It sends the 3,637 ticks of input I recorded, one byte per tick (a tick is 1/60 of a second), and a Node.js server running on AWS Lambda Web Functions replays them with the same physics code before the run reaches the leaderboard. My whole run packed down to 354 bytes.
+
+In this walkthrough, you build the same setup: a TypeScript game whose server replays every run, served from three AWS Regions behind one URL. It's a 300-level post. You should be comfortable with Node.js and the AWS Command Line Interface (AWS CLI).
+
+You can [play LambdaLine](https://wbbn17qdbf81f1zj.lambda-web.global.on.aws) and read the [source code on GitHub]({{REPO_URL}}).
+
+## The game
+
+LambdaLine is a three.js time-trial racer with three circuits. Großer Preis von Pankow is a procedural layout with sweepers over rolling hills. Lambda-Ring traces the outline of the AWS Lambda λ, so it has one long diagonal and a hairpin at every tip. S3 Bucket Speedway follows the outline of the Amazon Simple Storage Service (Amazon S3) bucket icon and is mostly long straights. You race up to three ghosts, which are other players' best runs replayed in your browser.
+
+Everything is TypeScript. The client is React and Vite, the server is [Hono](https://hono.dev/), and one `shared/` folder holds the simulation that both sides run.
+
+The following image shows the title screen on Lambda-Ring. The badge in the lower right names the Region that answered and the round trip in milliseconds.
+
+![LambdaLine title screen with the Lambda-Ring circuit, its leaderboard and a badge that says served by eu-west-1.](images/title-lambda.png)
+
+## Why Lambda Web Functions fit this game
+
+With [AWS Lambda Web Functions](https://aws.amazon.com/lambda/lambda-web-functions/), you deploy a regular Node.js HTTP server. Lambda tells the server where to listen through the `AWS_LAMBDA_HTTP_ENDPOINT` environment variable, and one execution environment handles many requests at the same time. You pay for active CPU, for memory while the environment exists, and for requests. The [launch post](https://aws.amazon.com/blogs/aws/announcing-aws-lambda-web-functions-for-fast-consistent-web-app-performance-anywhere/) has the full picture.
+
+Four properties made it the right home for this game:
+
+- **The same server runs locally and on Lambda.** There's no handler function and no adapter. I test with `node dist/index.js` and ship the same file.
+- **Live leaderboards are cheap to hold open.** Browsers keep a Server-Sent Events (SSE) stream open that sits idle most of the time, and idle connections use almost no CPU.
+- **Verification is a short CPU burst.** Replaying a three-lap run takes a few milliseconds, and the environment stays warm for the next one.
+- **One URL covers three Regions.** A multi-Region endpoint routes each player to the closest Region, and an Amazon DynamoDB global table gives each Region a local copy of the leaderboard.
+
+## How the pieces connect
+
+{{ARCHITECTURE_IMAGE: export docs/architecture.excalidraw to PNG and add alt text}}
+
+The browser talks to one global endpoint. Latency-based routing sends each request to Europe (Ireland), US East (N. Virginia) or Asia Pacific (Tokyo). In each Region, the web function serves the game files from its own deployment package and replays submitted runs. It reads and writes the local replica of a DynamoDB global table called `ghostline-runs`.
+
+I skipped Amazon CloudFront on purpose. The client is 205 KB after Brotli compression, and the function serves it from memory, with long-lived cache headers on the hashed asset files. For a game with large textures, I'd put CloudFront in front of the static files and leave only `/api/*` to the function.
+
+## Prerequisites
+
+- An AWS account with permissions to create Lambda web functions, DynamoDB tables, S3 buckets and AWS Identity and Access Management (IAM) roles
+- A version of the AWS CLI that includes the `aws lambda-web` commands
+- Node.js 24, because Lambda Web Functions run Node.js 24 on Arm64
+- Docker, if you want to load-check the package in the Lambda container image before you deploy
+
+## Step 1: Make the simulation deterministic
+
+A replay only proves something if the browser and the server compute the same bits. The simulation runs at a fixed 60 ticks per second, and each tick consumes one byte of input. The constants live in `shared/sim.ts`:
+
+```ts
+export const TICK_RATE = 60;
+export const DT = 1 / TICK_RATE;
+/** Hard cap on a run: 6 minutes. */
+export const MAX_TICKS = TICK_RATE * 60 * 6;
+
+export const INPUT_UP = 1;
+export const INPUT_DOWN = 2;
+export const INPUT_LEFT = 4;
+export const INPUT_RIGHT = 8;
+export const INPUT_DRIFT = 16;
+export const INPUT_MASK = 31;
+```
+
+1. Physics never reads the wall clock. Frame rate only affects how smoothly the game draws.
+2. Five bits per tick cover throttle, brake, left, right and drift. Any other bit makes the server reject the log.
+3. `MAX_TICKS` caps how much CPU one submission can cost.
+
+The less obvious part is trigonometry. The ECMAScript specification lets engines implement `Math.sin`, `Math.cos` and `Math.atan2` with different precision, so a run recorded in one engine could finish a tick later in another. Everything the simulation touches goes through `shared/dmath.ts`, which builds sine, cosine and arctangent from Taylor series that use only `+`, `-`, `*`, `/` and `Math.sqrt`. IEEE 754 specifies those exactly, so every engine gets the same result.
+
+I verified this between V8 on my Mac and the official Lambda Node.js 24 Arm64 container image, and the Pacer finished in the same tick count in both. I haven't tested Firefox or Safari yet, so treat cross-engine determinism there as unproven.
+
+The input log is run-length encoded and then base64url encoded (`shared/codec.ts`). Steady driving packs small. My 3,637-tick run is 354 bytes, and the Pacer, whose steering flips almost every tick, is close to the worst case at about 4 KB.
+
+## Step 2: Write a plain Node.js server
+
+The entry point binds to whatever Lambda provides and falls back to loopback for local runs. Create `server/index.ts`:
+
+```ts
+const region = process.env.AWS_REGION ?? 'local';
+const version = process.env.LAMBDALINE_VERSION ?? 'dev';
+
+const store = await makeStore();
+const { app } = createApp({ store, region, version });
+const files = await mountStatic(app, process.env.LAMBDALINE_STATIC_DIR ?? join(import.meta.dirname, 'client'));
+
+// Bind exactly what Lambda gives us. The fallback is loopback for local runs.
+const [host, port] = (process.env.AWS_LAMBDA_HTTP_ENDPOINT ?? '127.0.0.1:8787').split(':');
+const server = serve({ fetch: app.fetch, hostname: host, port: Number(port) }, () => {
+  console.log(JSON.stringify({ msg: 'listening', host, port: Number(port), region, version, store: store.kind, staticFiles: files }));
+});
+
+process.on('SIGTERM', () => {
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 800).unref();
+});
+```
+
+1. `AWS_REGION` tells the server which Region it's running in. The game shows it in the "Served by" badge and stores it with each run.
+2. `makeStore()` returns DynamoDB when `TABLE_NAME` is set and an in-memory store otherwise, so local development needs no AWS access.
+3. The server must start listening within about 10 seconds, so it builds circuits lazily on the first request instead of at startup.
+4. The `SIGTERM` handler closes the server when Lambda shuts the environment down.
+
+To run it locally, build and start it with the same variable Lambda sets:
+
+```bash
+npm run build
+AWS_LAMBDA_HTTP_ENDPOINT=127.0.0.1:8787 node dist/index.js
+```
+
+## Step 3: Replay every run before it counts
+
+`POST /api/runs` receives the circuit id, the player id, a driver tag and the encoded input log. The body is capped at 48 KB. This is the core of the route in `server/app.ts`:
+
+```ts
+// The official time comes from replaying the inputs here, never from the client.
+const { track } = circuit(id);
+const t0 = performance.now();
+const result = replay(track, inputs);
+const replayMs = performance.now() - t0;
+c.header('server-timing', `replay;dur=${replayMs.toFixed(2)}`);
+
+if (!result.finished) {
+  return c.json({ verified: false, reason: 'the replay did not cross the finish line', replayedTicks: result.ticks, replayMs, region }, 422);
+}
+
+const stored = await store.putIfFaster({
+  circuit: id,
+  playerId,
+  name,
+  ticks: result.ticks,
+  lapTicks: result.lapTicks,
+  inputs: encodeInputs(inputs.subarray(0, result.ticks)),
+  region,
+  createdAt: now(),
+});
+```
+
+1. `circuit(id)` builds the track and the Pacer run once per execution environment and keeps them in a `Map`. Every later request in that environment reuses them.
+2. The client sends the time it saw, but only to log a desync. The server's tick count is the official time.
+3. A run that never crosses the finish line gets a `422`. I tested this with a throttle-only log that claimed 1,200 ticks. The server rejected it after a 5.14 ms replay.
+4. `putIfFaster` is a conditional write: `attribute_not_exists(sk) OR ticks > :t`. DynamoDB rejects a slower run from the same player, even when two requests race each other.
+5. The `server-timing` header lets the finish card show how long the replay took on Lambda.
+
+Valid replays took between 1.6 and 3.3 ms on Lambda in my tests. That work runs on the environment's shared event loop, so a 5 ms replay holds up every other request in that environment for 5 ms. At this size, that's fine. For heavier validation, move the work to `worker_threads` or lower `maxConcurrencyPerEnvironment`. I set it to 96.
+
+The following image shows a race in progress on Lambda-Ring.
+
+![A hover car racing on the Lambda-Ring circuit, with the lap timer, speed and minimap on screen.](images/race-lambda.png)
+
+## Step 4: Stream the leaderboard with Server-Sent Events
+
+Web Functions don't support WebSocket upgrades, but responses stream, so SSE works without extra setup. Every browser on the title screen holds a `/api/live` stream. Instead of one DynamoDB query per viewer, all viewers in an environment share one poller per circuit. This is the guard in `server/live.ts`:
+
+```ts
+private async poll(circuit: string, ch: Channel): Promise<void> {
+  // One query in flight per channel, however many viewers there are.
+  if (ch.polling) return;
+  ch.polling = true;
+  try {
+    const entries = this.decorate(circuit, await this.store.top(circuit, this.size));
+    const prev = ch.last;
+    if (prev && sameBoard(prev, entries)) return;
+    ch.last = entries;
+    // (The repo also announces new runs from other environments here.)
+    for (const l of ch.listeners) l({ type: 'leaderboard', entries });
+  } catch (err) {
+    console.error(JSON.stringify({ msg: 'live poll failed', circuit, error: String(err) }));
+  } finally {
+    ch.polling = false;
+  }
+}
+```
+
+1. The poller starts with the first viewer, runs every two seconds, and stops when the last viewer leaves.
+2. A run accepted in the same environment is pushed to its viewers immediately. Runs from other environments or Regions show up on the next poll, after DynamoDB replicates them.
+3. The board is only sent when it changes, so an idle stream carries only a keep-alive comment every 15 seconds.
+
+The function's timeout is 300 seconds, and that limit applies to the whole stream. The server closes each stream at 240 seconds with `retry: 500`, so the browser reconnects on its own schedule instead of seeing a cut connection.
+
+I tried to measure how many streams share one environment by opening 60 at once. The connection counter showed only zero or one per environment, because the streams spread out. I can't tell you how dense the packing gets under real traffic yet.
+
+## Step 5: Create the function and a multi-Region endpoint
+
+`scripts/aws/setup.sh` runs once. It creates three resources:
+
+- an IAM role that can only write logs and call `GetItem`, `PutItem` and `Query` on the table
+- a private, versioned S3 bucket for deployment packages, with a bucket policy that only allows Lambda to read objects for this function's revisions
+- the `ghostline-runs` DynamoDB table with on-demand capacity, plus replicas in us-east-1 and ap-northeast-1
+
+`scripts/aws/deploy.sh` uploads `dist/function.zip`, pins the S3 object version, and creates the function on its first run:
+
+```bash
+"${LW[@]}" create-web-function --function-name "$NAME" \
+  --revision-config "{\"buildConfig\":$BUILD,\"serviceConfig\":$SERVICE}" \
+  --endpoint-config '{"endpointName":"dev","endpointType":"HomeRegion","authType":"ApplicationManaged","autoDeploymentMode":"LatestRevision"}' >/dev/null
+```
+
+Then it creates the global endpoint:
+
+```bash
+"${LW[@]}" create-web-function-endpoint --function-name "$NAME" --endpoint-name global \
+  --endpoint-type MultiRegion --regions $REGIONS --auth-type ApplicationManaged \
+  --revision-weights "[{\"revisionId\":\"$REV\",\"weight\":100}]" >/dev/null
+```
+
+1. `LW` is `aws lambda-web --region eu-west-1`. You manage everything from the home Region.
+2. The `dev` endpoint lives only in the home Region and picks up every new revision automatically.
+3. The `global` endpoint spans all three Regions and only moves when you change its weights.
+4. `ApplicationManaged` means the endpoint is public and the app handles its own auth. For an anonymous game, that's what I wanted.
+
+I live in Berlin, but Europe (Frankfurt) isn't one of the five Regions where Web Functions launched, so Ireland is the home Region. From Germany, a warm request round trip took 36 to 45 ms. To check the routing, I resolved the global hostname with client subnets from the US and Japan, then called `/api/whoami` on each address. us-east-1 and ap-northeast-1 each answered with their own Region name, and the Tokyo replica already had the run I'd submitted in Ireland.
+
+## Step 6: Ship a change with revisions and weights
+
+Revisions are immutable. Each deploy creates a new one, the `dev` endpoint switches to it, and the global endpoint stays where it was until you move it:
+
+```bash
+AWS_PROFILE=<your-profile> ./scripts/aws/deploy.sh            # dev only
+AWS_PROFILE=<your-profile> CANARY=10 ./scripts/aws/deploy.sh  # 10 percent of global traffic
+AWS_PROFILE=<your-profile> PROMOTE=1 ./scripts/aws/deploy.sh  # all global traffic
+```
+
+I used this today to ship the circuit picker and the rename from Ghostline to LambdaLine. Pankow keeps the seed of the layout I raced this morning, so my 1:00.617 replayed to the same tick against the new code before I moved it onto the new board.
+
+## Trade-offs I'd flag before you copy this
+
+- **The endpoint has no auth and no rate limit.** Anyone can post a run under any driver tag. The time still has to come from a valid replay, but I'd set a rate limit on the endpoint before sharing the link widely.
+- **The function scales to zero.** After an idle period, the first requests took 145 to 185 ms instead of about 40 ms.
+- **Distance still matters.** Forcing a request from Germany to Tokyo took about 0.8 seconds round trip, which is why the latency routing is worth having.
+- **Teardown takes a few minutes.** Removing DynamoDB replicas isn't instant, and the table can't be deleted while a replica removal is still running. My first teardown script waited a fixed 60 seconds and silently left the table behind. The current version waits for each replica.
+
+## Cleaning up
+
+To avoid ongoing charges, delete everything the scripts created. Run the teardown script from the repository root:
+
+```bash
+AWS_PROFILE=<your-profile> ./scripts/aws/teardown.sh
+```
+
+The script asks you to type the function name, then deletes both endpoints, the function, the table replicas and the table, the versioned code bucket, and the IAM role. It keeps the log groups under `/aws/lambda/web/`, so delete those in the Amazon CloudWatch console if you don't need them.
+
+## Conclusion
+
+The browser plays the game, and the server decides what counts. A few milliseconds of replay on a Lambda web function turns 354 bytes of key presses into an official time, and one global endpoint serves that check from the Region closest to the player. The same pattern fits anything where the client can't be trusted with the result, such as puzzle scores or speedrun timers.
+
+[Play LambdaLine](https://wbbn17qdbf81f1zj.lambda-web.global.on.aws), clone the [repository]({{REPO_URL}}), and if you beat 1:00.617 on Pankow, post your time in the comments.
+
+## Resources
+
+- [Announcing AWS Lambda Web Functions](https://aws.amazon.com/blogs/aws/announcing-aws-lambda-web-functions-for-fast-consistent-web-app-performance-anywhere/)
+- [AWS Lambda Web Functions product page](https://aws.amazon.com/lambda/lambda-web-functions/)
+- [Lambda Web Functions in the AWS Lambda Developer Guide](https://docs.aws.amazon.com/lambda/latest/dg/web-functions.html)
+- [DynamoDB global tables](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/GlobalTables.html)
+- [LambdaLine source code]({{REPO_URL}})
+
+{{AUTHOR_BIO}}
