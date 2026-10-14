@@ -1,4 +1,5 @@
 /** Thin client for the LambdaLine API served by the Web Function. */
+import { SIM_VERSION } from '../../shared/sim.ts';
 
 export interface CircuitInfo {
   id: string;
@@ -71,7 +72,7 @@ export const api = {
     const res = await fetch('/api/runs', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, sim: SIM_VERSION }),
     });
     const data = (await res.json()) as SubmitResult & { error?: string };
     if (!res.ok && res.status !== 422) throw new Error(data.error ?? `submit failed (${res.status})`);
@@ -147,10 +148,11 @@ export const local = {
     localStorage.setItem(CIRCUIT_KEY, id);
   },
   best(circuit: string): { ticks: number; inputs: string } | null {
-    const raw = localStorage.getItem(`lambdaline.best.${circuit}`);
+    // Your best is kept per physics version: an older run would not replay the same way.
+    const raw = localStorage.getItem(`lambdaline.best.${circuit}@v${SIM_VERSION}`);
     return raw ? (JSON.parse(raw) as { ticks: number; inputs: string }) : null;
   },
   setBest(circuit: string, ticks: number, inputs: string): void {
-    localStorage.setItem(`lambdaline.best.${circuit}`, JSON.stringify({ ticks, inputs }));
+    localStorage.setItem(`lambdaline.best.${circuit}@v${SIM_VERSION}`, JSON.stringify({ ticks, inputs }));
   },
 };

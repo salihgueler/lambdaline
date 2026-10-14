@@ -21,6 +21,15 @@ export const INPUT_RIGHT = 8;
 export const INPUT_DRIFT = 16;
 export const INPUT_MASK = 31;
 
+/**
+ * Physics version. Runs only replay correctly against the physics they were
+ * driven with, so every change to step() bumps this and starts fresh boards.
+ * v1: digital steering, the car always moved where its nose pointed.
+ * v2: steering ramps like a wheel, and grip pulls the direction of travel
+ *     toward the nose, so the car carries momentum and slides in a drift.
+ */
+export const SIM_VERSION = 2;
+
 const CAR_RADIUS = 1.3;
 const MAX_SPEED = 66; // m/s, about 238 km/h
 const BOOST_SPEED = 92;
@@ -36,13 +45,30 @@ const PAD_BOOST_TICKS = 72;
 const DRIFT_TIERS = [36, 78, 126];
 const DRIFT_TIER_BOOST = [30, 54, 84];
 const START_OFFSET = 8; // meters behind the line
+/** Steering wheel speed, in full-lock per second: turning in, and letting go. */
+const STEER_IN = 5.2;
+const STEER_OUT = 8.5;
+/** How fast the direction of travel catches up with the nose (1/s). */
+const GRIP_LOW_SPEED = 11;
+const GRIP_HIGH_SPEED = 6.5;
+const GRIP_DRIFT = 3.4;
+/** Largest angle between nose and travel before the car stops rotating further. */
+const MAX_SLIP = 0.42;
+const MAX_SLIP_DRIFT = 0.72;
+/** Speed lost to sideways tire scrub, per second, per unit of sin(slip). */
+const SCRUB = 0.35;
 
 export interface CarState {
   x: number;
   z: number;
+  /** Direction of travel. */
   heading: number;
+  /** Where the nose points. heading chases it at the rate grip allows. */
+  yaw: number;
+  /** Steering position, -1 (full right) to 1 (full left). Ramps toward the input. */
+  steerPos: number;
   speed: number;
-  /** Visual slip angle while drifting (radians). Deterministic, but only used for rendering. */
+  /** Angle from the direction of travel to the nose (yaw - heading). */
   slip: number;
   /** Nearest centerline segment. */
   idx: number;
@@ -77,6 +103,8 @@ export function initialState(track: Track): CarState {
     x,
     z,
     heading,
+    yaw: heading,
+    steerPos: 0,
     speed: 0,
     slip: 0,
     idx: track.n - 1,
@@ -206,20 +234,36 @@ export function step(track: Track, s: CarState, input: number): void {
   } else if (s.speed > MAX_SPEED) {
     s.speed -= (s.speed - MAX_SPEED) * 0.03;
   }
-  if (s.drifting) s.speed -= s.speed * 0.12 * DT;
-
-  // Steering: needs speed to turn, gets heavier near top speed.
+  // Steering wheel: ramps toward the input instead of snapping to full lock,
+  // a little slower at speed, and springs back faster than it turns in.
   const sp = Math.abs(s.speed);
+  const turningIn = steer !== 0 && steer * s.steerPos >= 0;
+  const wheelRate = (turningIn ? STEER_IN * (1 - 0.35 * clamp(sp / MAX_SPEED, 0, 1)) : STEER_OUT) * DT;
+  s.steerPos += clamp(steer - s.steerPos, -wheelRate, wheelRate);
+
+  // The nose turns: needs speed to turn, gets heavier near top speed.
   const grip = clamp(sp / 14, 0, 1) * (1 - 0.32 * clamp(sp / BOOST_SPEED, 0, 1));
-  let turn = steer * TURN_RATE * grip;
+  let turn = s.steerPos * TURN_RATE * grip;
   if (s.drifting) {
     // Locked into the drift direction; steering only tightens or widens it.
-    turn = s.driftDir * TURN_RATE * grip * (DRIFT_TURN + 0.45 * steer * s.driftDir);
+    turn = s.driftDir * TURN_RATE * grip * (DRIFT_TURN + 0.45 * s.steerPos * s.driftDir);
   }
   if (s.speed < 0) turn = -turn;
-  s.heading = wrapAngle(s.heading + turn * DT);
-  const targetSlip = s.drifting ? s.driftDir * 0.42 : steer * 0.06 * clamp(sp / MAX_SPEED, 0, 1);
-  s.slip += (targetSlip - s.slip) * 0.12;
+  s.yaw = wrapAngle(s.yaw + turn * DT);
+
+  // Grip pulls the direction of travel toward the nose. Less grip at speed,
+  // much less in a drift, so the car carries momentum and slides.
+  const hold = s.drifting ? GRIP_DRIFT : GRIP_LOW_SPEED + (GRIP_HIGH_SPEED - GRIP_LOW_SPEED) * clamp(sp / BOOST_SPEED, 0, 1);
+  let slip = wrapAngle(s.yaw - s.heading);
+  s.heading = wrapAngle(s.heading + slip * clamp(hold * DT, 0, 1));
+  slip = wrapAngle(s.yaw - s.heading);
+  const maxSlip = s.drifting ? MAX_SLIP_DRIFT : MAX_SLIP;
+  if (slip > maxSlip) s.yaw = wrapAngle(s.heading + maxSlip);
+  else if (slip < -maxSlip) s.yaw = wrapAngle(s.heading - maxSlip);
+  s.slip = wrapAngle(s.yaw - s.heading);
+  // Sideways tires scrub speed.
+  const side = dsin(s.slip);
+  s.speed -= s.speed * (side < 0 ? -side : side) * SCRUB * DT;
 
   // Integrate
   s.x += dsin(s.heading) * s.speed * DT;
@@ -251,6 +295,9 @@ export function step(track: Track, s: CarState, input: number): void {
       s.heading = wrapAngle(s.heading - (s.lateral > 0 ? 1 : -1) * into * 0.25 * tangentHeading);
       s.speed *= 1 - 0.2 * into;
     }
+    // A wall kills most of the slide: the nose swings back toward the travel line.
+    s.yaw = wrapAngle(s.heading + wrapAngle(s.yaw - s.heading) * 0.5);
+    s.slip = wrapAngle(s.yaw - s.heading);
     s.speed *= 0.992;
     s.wallTicks = 0;
     if (s.drifting) {

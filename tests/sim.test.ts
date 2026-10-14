@@ -4,7 +4,7 @@ import { decodeInputs, encodeInputs } from '../shared/codec.ts';
 import { dcos, dsin, datan2 } from '../shared/dmath.ts';
 import { pacerInputs } from '../shared/pacer.ts';
 import { CIRCUITS, circuitById } from '../shared/circuits.ts';
-import { INPUT_DRIFT, INPUT_LEFT, INPUT_UP, MAX_TICKS, replay } from '../shared/sim.ts';
+import { INPUT_DRIFT, INPUT_LEFT, INPUT_UP, MAX_TICKS, initialState, replay, step } from '../shared/sim.ts';
 import { generateTrack } from '../shared/track.ts';
 
 const pankow = () => circuitById('pankow')!.build();
@@ -29,10 +29,22 @@ test('every circuit is built identically and the pacer finishes it', () => {
 });
 
 test('Pankow is the layout first raced on 2026-10-14', () => {
-  // Same seed, same generator: runs recorded on that day replay unchanged.
+  // Same seed, same generator. Lap times also depend on SIM_VERSION, so only the layout is pinned.
   const t = pankow();
   assert.equal(t.n, 646);
-  assert.equal(replay(t, pacerInputs(t)).ticks, 4729);
+  assert.equal(Math.round(t.length), 1292);
+});
+
+test('steering ramps like a wheel instead of snapping to full lock', () => {
+  const t = pankow();
+  const s = initialState(t);
+  for (let i = 0; i < 90; i++) step(t, s, INPUT_UP);
+  step(t, s, INPUT_UP | INPUT_LEFT);
+  assert.ok(s.steerPos > 0 && s.steerPos < 0.2, `one tick of steering gave ${s.steerPos}`);
+  for (let i = 0; i < 30; i++) step(t, s, INPUT_UP | INPUT_LEFT);
+  assert.equal(s.steerPos, 1);
+  // The nose leads the direction of travel through the turn.
+  assert.ok(s.slip > 0.01, `slip ${s.slip}`);
 });
 
 test('random layouts stay drivable across many seeds', () => {

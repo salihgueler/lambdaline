@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { encodeInputs } from '../shared/codec.ts';
 import { pacerInputs } from '../shared/pacer.ts';
 import { circuitById } from '../shared/circuits.ts';
-import { INPUT_UP, replay } from '../shared/sim.ts';
+import { INPUT_UP, SIM_VERSION, replay } from '../shared/sim.ts';
 import { createApp } from '../server/app.ts';
 import { MemoryStore } from '../server/store.ts';
 
@@ -106,4 +106,12 @@ test('each circuit has its own board, and a run only counts on its own circuit',
   // The same inputs replayed on the λ circuit hit walls and never finish.
   const wrong = await post(app, { circuit: 'lambda', playerId: ID_B, name: 'Bot', inputs: encodeInputs(fast) });
   assert.equal(wrong.status, 422);
+});
+
+test('a run from an older physics version is refused instead of mis-timed', async () => {
+  const { app } = setup();
+  const old = await post(app, { circuit: CIRCUIT, sim: 1, playerId: ID_A, name: 'Salih', inputs: encodeInputs(fast) });
+  assert.equal(old.status, 409);
+  const current = await post(app, { circuit: CIRCUIT, sim: SIM_VERSION, playerId: ID_A, name: 'Salih', inputs: encodeInputs(fast) });
+  assert.equal(current.status, 200);
 });

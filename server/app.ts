@@ -7,7 +7,7 @@ import { streamSSE } from 'hono/streaming';
 import { decodeInputs, encodeInputs } from '../shared/codec.ts';
 import { pacerInputs } from '../shared/pacer.ts';
 import { CIRCUITS, DEFAULT_CIRCUIT, circuitById } from '../shared/circuits.ts';
-import { replay } from '../shared/sim.ts';
+import { SIM_VERSION, replay } from '../shared/sim.ts';
 import type { Track } from '../shared/track.ts';
 import { LiveHub } from './live.ts';
 import type { LeaderboardEntry, RunStore } from './store.ts';
@@ -51,13 +51,17 @@ export function createApp(opts: AppOptions) {
     return c;
   }
 
-  function withPacer(id: string, entries: LeaderboardEntry[]): LeaderboardEntry[] {
-    const p = circuit(id).pacer;
+  function withPacer(key: string, entries: LeaderboardEntry[]): LeaderboardEntry[] {
+    // Called with a circuit id or a board key ("pankow@v2").
+    const p = circuit(key.split('@')[0]).pacer;
     const pacer: LeaderboardEntry = { playerId: PACER_ID, name: 'PACER', ticks: p.ticks, region: 'sim', createdAt: 0 };
     return [...entries, pacer].sort((a, b) => a.ticks - b.ticks || a.createdAt - b.createdAt).slice(0, 10);
   }
 
   const known = (id: string): boolean => circuitById(id) !== undefined;
+  // Runs only replay against the physics they were driven with, so each physics
+  // version gets its own boards. v1 runs stay under their original keys ("pankow").
+  const board = (id: string): string => `${id}@v${SIM_VERSION}`;
 
   const hub = new LiveHub(store, withPacer, opts.liveIntervalMs ?? 2000);
   const app = new Hono();
@@ -103,7 +107,7 @@ export function createApp(opts: AppOptions) {
     return { id: def.id, number: def.number, name: def.name, short: def.short, blurb: def.blurb, length: Math.round(track.length), pads: track.pads.length, pacerTicks: pacer.ticks };
   };
 
-  app.get('/api/circuits', (c) => c.json({ circuits: CIRCUITS.map((d) => info(d.id)), region }));
+  app.get('/api/circuits', (c) => c.json({ circuits: CIRCUITS.map((d) => info(d.id)), sim: SIM_VERSION, region }));
 
   app.get('/api/circuit', (c) => {
     const id = c.req.query('circuit') ?? DEFAULT_CIRCUIT;
@@ -114,7 +118,7 @@ export function createApp(opts: AppOptions) {
   app.get('/api/leaderboard', async (c) => {
     const id = c.req.query('circuit') ?? DEFAULT_CIRCUIT;
     if (!known(id)) return c.json({ error: 'unknown circuit' }, 400);
-    const entries = withPacer(id, await store.top(id, 10));
+    const entries = withPacer(id, await store.top(board(id), 10));
     return c.json({ circuit: id, entries, region });
   });
 
@@ -126,7 +130,7 @@ export function createApp(opts: AppOptions) {
       return c.json({ playerId, name: 'PACER', ticks: p.ticks, lapTicks: p.lapTicks, inputs: p.inputs, region: 'sim' });
     }
     if (!ID_RE.test(playerId)) return c.json({ error: 'bad player id' }, 400);
-    const run = await store.getRun(id, playerId);
+    const run = await store.getRun(board(id), playerId);
     if (!run) return c.json({ error: 'no ghost' }, 404);
     // Ghosts never change for a given best time, so browsers can cache them briefly.
     c.header('cache-control', 'public, max-age=30');
@@ -134,7 +138,7 @@ export function createApp(opts: AppOptions) {
   });
 
   app.post('/api/runs', bodyLimit({ maxSize: 48 * 1024, onError: (c) => c.json({ error: 'run too large' }, 413) }), async (c) => {
-    let body: { circuit?: unknown; playerId?: unknown; name?: unknown; inputs?: unknown; claimedTicks?: unknown };
+    let body: { circuit?: unknown; sim?: unknown; playerId?: unknown; name?: unknown; inputs?: unknown; claimedTicks?: unknown };
     try {
       body = await c.req.json();
     } catch {
@@ -144,6 +148,8 @@ export function createApp(opts: AppOptions) {
     const playerId = typeof body.playerId === 'string' ? body.playerId : '';
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     if (!known(id)) return c.json({ error: 'unknown circuit' }, 400);
+    // A browser still running an older build drives older physics. Its run cannot replay here.
+    if (body.sim !== undefined && body.sim !== SIM_VERSION) return c.json({ error: 'the game was updated, reload the page to race on the new physics' }, 409);
     if (!ID_RE.test(playerId) || playerId === PACER_ID) return c.json({ error: 'bad player id' }, 400);
     if (!NAME_RE.test(name)) return c.json({ error: 'name must be 2-16 letters, digits, spaces, dots, dashes or underscores' }, 400);
     const inputs = typeof body.inputs === 'string' ? decodeInputs(body.inputs) : null;
@@ -165,7 +171,7 @@ export function createApp(opts: AppOptions) {
     }
 
     const stored = await store.putIfFaster({
-      circuit: id,
+      circuit: board(id),
       playerId,
       name,
       ticks: result.ticks,
@@ -174,10 +180,10 @@ export function createApp(opts: AppOptions) {
       region,
       createdAt: now(),
     });
-    const rank = await store.rankOf(id, result.ticks);
+    const rank = await store.rankOf(board(id), result.ticks);
     const pacerTicks = circuit(id).pacer.ticks;
     const displayRank = rank + (pacerTicks < result.ticks ? 1 : 0);
-    if (stored) hub.publishRun(id, { playerId, name, ticks: result.ticks, rank: displayRank, region });
+    if (stored) hub.publishRun(board(id), { playerId, name, ticks: result.ticks, rank: displayRank, region });
     return c.json({
       verified: true,
       ticks: result.ticks,
@@ -201,7 +207,7 @@ export function createApp(opts: AppOptions) {
       let seq = 0;
       const queue: string[] = [];
       let wake: (() => void) | null = null;
-      const unsubscribe = hub.subscribe(id, (event) => {
+      const unsubscribe = hub.subscribe(board(id), (event) => {
         queue.push(JSON.stringify(event));
         wake?.();
       });
