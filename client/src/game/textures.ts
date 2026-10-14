@@ -46,8 +46,16 @@ export function textTexture(lines: string[], opts: TextOptions = {}): THREE.Canv
   ctx.shadowColor = color;
   ctx.shadowBlur = 18;
   lines.forEach((line, i) => {
-    const s = i === 0 ? size : Math.floor(size * 0.48);
-    ctx.font = `${i === 0 ? 700 : 500} ${s}px ${FONT}`;
+    let s = i === 0 ? size : Math.floor(size * 0.48);
+    const weight = i === 0 ? 700 : 500;
+    ctx.font = `${weight} ${s}px ${FONT}`;
+    // Shrink long lines (circuit names) until they fit inside the frame.
+    const room = width - 80;
+    const w = ctx.measureText(spaced(line)).width;
+    if (w > room) {
+      s = Math.floor((s * room) / w);
+      ctx.font = `${weight} ${s}px ${FONT}`;
+    }
     const y = lines.length === 1 ? height / 2 : height * (i === 0 ? 0.42 : 0.76);
     ctx.globalAlpha = i === 0 ? 1 : 0.75;
     ctx.fillText(spaced(line), width / 2, y);

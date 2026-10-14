@@ -1,8 +1,8 @@
 {
-  "name": "ghostline",
+  "name": "lambdaline",
   "version": "1.0.0",
   "private": true,
-  "description": "A daily time-trial racer. You race the ghosts of the fastest players, and AWS Lambda Web Functions replays every run before it reaches the leaderboard.",
+  "description": "A time-trial racer with three circuits. You race the ghosts of the fastest players, and AWS Lambda Web Functions replays every run before it reaches the leaderboard.",
   "type": "module",
   "scripts": {
     "dev": "node scripts/dev.mjs",

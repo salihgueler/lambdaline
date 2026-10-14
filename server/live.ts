@@ -35,7 +35,7 @@ export class LiveHub {
 
   constructor(
     private readonly store: RunStore,
-    private readonly decorate: (date: string, entries: LeaderboardEntry[]) => LeaderboardEntry[],
+    private readonly decorate: (circuit: string, entries: LeaderboardEntry[]) => LeaderboardEntry[],
     private readonly intervalMs = 2000,
     private readonly size = 10,
   ) {}
@@ -47,44 +47,44 @@ export class LiveHub {
     return n;
   }
 
-  subscribe(date: string, listener: Listener): () => void {
-    let ch = this.channels.get(date);
+  subscribe(circuit: string, listener: Listener): () => void {
+    let ch = this.channels.get(circuit);
     if (!ch) {
       ch = { listeners: new Set(), timer: null, last: null, polling: false };
-      this.channels.set(date, ch);
+      this.channels.set(circuit, ch);
     }
     ch.listeners.add(listener);
     if (ch.last) listener({ type: 'leaderboard', entries: ch.last });
     if (!ch.timer) {
       const channel = ch;
-      channel.timer = setInterval(() => void this.poll(date, channel), this.intervalMs);
-      void this.poll(date, channel);
+      channel.timer = setInterval(() => void this.poll(circuit, channel), this.intervalMs);
+      void this.poll(circuit, channel);
     }
     return () => {
-      const c = this.channels.get(date);
+      const c = this.channels.get(circuit);
       if (!c) return;
       c.listeners.delete(listener);
       if (c.listeners.size === 0) {
         if (c.timer) clearInterval(c.timer);
-        this.channels.delete(date);
+        this.channels.delete(circuit);
       }
     };
   }
 
   /** Push a run accepted in this environment straight to local viewers. */
-  publishRun(date: string, run: LiveRunEvent): void {
-    const ch = this.channels.get(date);
+  publishRun(circuit: string, run: LiveRunEvent): void {
+    const ch = this.channels.get(circuit);
     if (!ch) return;
     for (const l of ch.listeners) l({ type: 'run', run });
-    void this.poll(date, ch);
+    void this.poll(circuit, ch);
   }
 
-  private async poll(date: string, ch: Channel): Promise<void> {
+  private async poll(circuit: string, ch: Channel): Promise<void> {
     // One query in flight per channel, however many viewers there are.
     if (ch.polling) return;
     ch.polling = true;
     try {
-      const entries = this.decorate(date, await this.store.top(date, this.size));
+      const entries = this.decorate(circuit, await this.store.top(circuit, this.size));
       const prev = ch.last;
       if (prev && sameBoard(prev, entries)) return;
       ch.last = entries;
@@ -102,7 +102,7 @@ export class LiveHub {
       }
       for (const l of ch.listeners) l({ type: 'leaderboard', entries });
     } catch (err) {
-      console.error(JSON.stringify({ msg: 'live poll failed', date, error: String(err) }));
+      console.error(JSON.stringify({ msg: 'live poll failed', circuit, error: String(err) }));
     } finally {
       ch.polling = false;
     }

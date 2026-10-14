@@ -8,7 +8,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { encodeInputs } from '../../../shared/codec.ts';
 import { pacerInput } from '../../../shared/pacer.ts';
 import { DT, MAX_TICKS, TICK_RATE, cloneState, initialState, step, type CarState } from '../../../shared/sim.ts';
-import { LAPS, generateTrack, type Track } from '../../../shared/track.ts';
+import { LAPS, type Track } from '../../../shared/track.ts';
 import { Sound } from './audio.ts';
 import { buildCar, type Car } from './car.ts';
 import { Sparks, Trail, buildPost, type Post } from './effects.ts';
@@ -206,12 +206,13 @@ export class Engine {
     this.setMode(this.pausedFrom);
   }
 
-  setCircuit(seed: number, label: string): Track {
+  /** Swap in a circuit. Ghosts belong to the old track, so they are dropped. */
+  setCircuit(track: Track, label: string): Track {
     if (this.world) {
       this.scene.remove(this.world.group);
       this.world.dispose();
     }
-    const track = generateTrack(seed);
+    this.setGhosts([]);
     this.track = track;
     this.world = buildTrack(track, label, FOG, FOG_DENSITY);
     this.scene.add(this.world.group);

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { decodeInputs } from '../../shared/codec.ts';
 import { INPUT_DOWN, INPUT_DRIFT, INPUT_LEFT, INPUT_RIGHT, INPUT_UP, formatTicks } from '../../shared/sim.ts';
+import { CIRCUITS, DEFAULT_CIRCUIT, circuitById } from '../../shared/circuits.ts';
 import type { Track } from '../../shared/track.ts';
 import { api, live, local, type CircuitInfo, type Entry, type LiveRun, type SubmitResult } from './api.ts';
 import { Engine, type FinishResult, type GhostData, type HudState, type Mode } from './game/engine.ts';
@@ -23,7 +24,12 @@ export function App() {
   const ghostCache = useRef(new Map<string, GhostData>());
   const [mode, setMode] = useState<Mode>('loading');
   const [hud, setHud] = useState<HudState | null>(null);
-  const [circuit, setCircuit] = useState<CircuitInfo | null>(null);
+  const [circuits, setCircuits] = useState<CircuitInfo[]>([]);
+  const [circuitId, setCircuitId] = useState<string>(() => {
+    const wanted = new URLSearchParams(location.search).get('circuit') ?? local.circuit() ?? DEFAULT_CIRCUIT;
+    return circuitById(wanted) ? wanted : DEFAULT_CIRCUIT;
+  });
+  const circuit = useMemo(() => circuits.find((c) => c.id === circuitId) ?? null, [circuits, circuitId]);
   const [track, setTrack] = useState<Track | null>(null);
   const [board, setBoard] = useState<Entry[]>([]);
   const [flash, setFlash] = useState<Set<string>>(new Set());
@@ -43,7 +49,7 @@ export function App() {
   const demo = useMemo(() => new URLSearchParams(location.search).has('demo'), []);
   const demoSubmits = demo && (location.hostname === '127.0.0.1' || location.hostname === 'localhost');
 
-  // Boot: engine, circuit, region probe.
+  // Boot: engine, circuit list, region probe.
   useEffect(() => {
     const el = canvas.current;
     if (!el) return;
@@ -62,13 +68,9 @@ export function App() {
     (async () => {
       try {
         await document.fonts.load('600 32px "IBM Plex Mono"');
-        const c = await api.circuit();
+        const list = await api.circuits();
         if (cancelled) return;
-        setCircuit(c);
-        setTrack(eng.setCircuit(c.seed, `Circuit #${String(c.number).padStart(3, '0')} · ${c.name}`));
-        const lb = await api.leaderboard(c.date);
-        if (cancelled) return;
-        setBoard(lb.entries);
+        setCircuits(list.circuits);
       } catch (e) {
         setError(`Could not reach the circuit server. ${(e as Error).message}`);
       }
@@ -86,10 +88,32 @@ export function App() {
     };
   }, []);
 
+  // Build the chosen circuit and load its board. Runs again when the player picks another one.
+  useEffect(() => {
+    const eng = engine.current;
+    const def = circuitById(circuitId);
+    if (!eng || !def || circuits.length === 0) return;
+    let cancelled = false;
+    setBoard([]);
+    setSelected(null);
+    setTrack(eng.setCircuit(def.build(), def.name));
+    local.setCircuit(def.id);
+    const url = new URL(location.href);
+    url.searchParams.set('circuit', def.id);
+    history.replaceState(null, '', url);
+    api
+      .leaderboard(def.id)
+      .then((lb) => !cancelled && setBoard(lb.entries))
+      .catch((e: Error) => !cancelled && setError(`Could not load the board. ${e.message}`));
+    return () => {
+      cancelled = true;
+    };
+  }, [circuitId, circuits.length]);
+
   // Live leaderboard over SSE.
   useEffect(() => {
     if (!circuit) return;
-    return live(circuit.date, {
+    return live(circuit.id, {
       board: (entries) => {
         setBoard((prev) => {
           const before = new Map(prev.map((e) => [e.playerId, e.ticks]));
@@ -115,7 +139,7 @@ export function App() {
     });
   }, [circuit]);
 
-  const myBest = circuit ? local.best(circuit.date) : null;
+  const myBest = circuit ? local.best(circuit.id) : null;
 
   // Default ghost selection: the leader, plus your own best.
   const selection = useMemo(() => {
@@ -132,18 +156,18 @@ export function App() {
     async (id: string, rank: number): Promise<GhostData | null> => {
       if (!circuit) return null;
       const entry = board.find((e) => e.playerId === id);
-      const key = `${circuit.date}|${id}|${entry?.ticks ?? 'x'}`;
+      const key = `${circuit.id}|${id}|${entry?.ticks ?? 'x'}`;
       const hit = ghostCache.current.get(key);
       if (hit) return { ...hit, rank };
       try {
         if (id === playerId) {
-          const b = local.best(circuit.date);
+          const b = local.best(circuit.id);
           if (b && (!entry || b.ticks <= entry.ticks)) {
             const inputs = decodeInputs(b.inputs);
             if (inputs) return { playerId: id, name: name || 'YOU', ticks: b.ticks, rank, inputs, self: true };
           }
         }
-        const g = await api.ghost(circuit.date, id);
+        const g = await api.ghost(circuit.id, id);
         const inputs = decodeInputs(g.inputs);
         if (!inputs) return null;
         const data: GhostData = { playerId: id, name: g.name, ticks: g.ticks, rank, inputs, self: id === playerId };
@@ -219,10 +243,10 @@ export function App() {
     }
     let cancelled = false;
     setVerify({ state: 'sending' });
-    const prevBest = local.best(circuit.date);
-    if (!demo && (!prevBest || finish.ticks < prevBest.ticks)) local.setBest(circuit.date, finish.ticks, finish.encoded);
+    const prevBest = local.best(circuit.id);
+    if (!demo && (!prevBest || finish.ticks < prevBest.ticks)) local.setBest(circuit.id, finish.ticks, finish.encoded);
     api
-      .submit({ date: circuit.date, playerId, name: name.trim(), inputs: finish.encoded, claimedTicks: finish.ticks })
+      .submit({ circuit: circuit.id, playerId, name: name.trim(), inputs: finish.encoded, claimedTicks: finish.ticks })
       .then((result) => {
         if (cancelled) return;
         setVerify({ state: 'done', result });
@@ -244,6 +268,14 @@ export function App() {
         engine.current?.sound.setMuted(m);
       }
       if (e.code === 'Enter' && mode === 'attract') void race();
+      // [ and ] (or 1-3 outside the name field) switch circuits on the title screen.
+      if (mode === 'attract' && !(e.target instanceof HTMLInputElement)) {
+        const i = CIRCUITS.findIndex((c) => c.id === circuitId);
+        if (e.code === 'BracketRight') setCircuitId(CIRCUITS[(i + 1) % CIRCUITS.length].id);
+        if (e.code === 'BracketLeft') setCircuitId(CIRCUITS[(i - 1 + CIRCUITS.length) % CIRCUITS.length].id);
+        const digit = /^Digit([1-9])$/.exec(e.code);
+        if (digit && CIRCUITS[Number(digit[1]) - 1]) setCircuitId(CIRCUITS[Number(digit[1]) - 1].id);
+      }
       if (e.code === 'Escape' && mode === 'finished') toMenu();
       if (e.code === 'KeyR' && mode === 'finished') {
         setFinish(null);
@@ -252,7 +284,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [muted, mode, race, toMenu]);
+  }, [muted, mode, race, toMenu, circuitId]);
 
   // Race again picks up your fresh ghost.
   const raceAgain = useCallback(async () => {
@@ -280,21 +312,21 @@ export function App() {
 
   return (
     <>
-      <canvas ref={canvas} className="stage" aria-label="Ghostline race view" />
+      <canvas ref={canvas} className="stage" aria-label="LambdaLine race view" />
 
       <div className={`loading ${mode !== 'loading' || error ? 'done' : ''}`} aria-hidden={mode !== 'loading'}>
         <div className="inner">
           <div className="logo" style={{ justifyContent: 'center' }}>
             <Logo />
             <div className="wordmark">
-              GH<span className="o">O</span>STLINE
+              LAMBDA<span className="o">LINE</span>
             </div>
           </div>
           <div className="bar">
             <i />
           </div>
           <div className="label" style={{ marginTop: 14 }}>
-            Building today's circuit
+            Building the circuit
           </div>
         </div>
       </div>
@@ -319,21 +351,42 @@ export function App() {
             <div className="logo">
               <Logo />
               <h1 className="wordmark" style={{ margin: 0 }}>
-                GH<span className="o">O</span>STLINE
+                LAMBDA<span className="o">LINE</span>
               </h1>
             </div>
             <p className="tagline">
-              One new circuit every day. Race the <em>ghosts</em> of the fastest drivers. Every lap you submit is replayed tick by tick on AWS Lambda before it touches the board.
+              Race the <em>ghosts</em> of the fastest drivers. Every lap you submit is replayed tick by tick on AWS Lambda before it touches the board.
             </p>
           </header>
 
           <section className="left">
             <div className="circuit panel">
+              <div className="circuit-pick" role="tablist" aria-label="Circuit">
+                {circuits.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={c.id === circuit.id}
+                    className={`pick ${c.id === circuit.id ? 'on' : ''}`}
+                    onClick={() => setCircuitId(c.id)}
+                    title={c.name}
+                  >
+                    <span className="num">{String(c.number).padStart(2, '0')}</span>
+                    {c.short}
+                  </button>
+                ))}
+              </div>
               <div className="circuit-head">
-                <span className="circuit-no">CIRCUIT #{String(circuit.number).padStart(3, '0')}</span>
-                <span className="label">{circuit.date}</span>
+                <span className="circuit-no">
+                  CIRCUIT {String(circuit.number).padStart(2, '0')} / {String(circuits.length).padStart(2, '0')}
+                </span>
+                <span className="label">
+                  <kbd>[</kbd> <kbd>]</kbd> switch
+                </span>
               </div>
               <div className="circuit-name">{circuit.name}</div>
+              <div className="circuit-blurb">{circuit.blurb}</div>
               <div className="circuit-body">
                 <Minimap track={track} animated />
                 <div className="stats">
@@ -384,7 +437,7 @@ export function App() {
           <aside className="right">
             <div className="board panel">
               <div className="board-head">
-                <span className="label">Today's board</span>
+                <span className="label">Board · {circuit.short}</span>
                 <span className={`live ${liveOk ? '' : 'off'}`}>
                   <i />
                   {liveOk ? 'LIVE' : 'OFFLINE'}

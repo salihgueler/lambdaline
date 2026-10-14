@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time AWS setup for Ghostline: execution role, versioned code bucket and
+# One-time AWS setup for LambdaLine: execution role, versioned code bucket and
 # a DynamoDB global table in every Region the Web Function serves from.
 # Safe to re-run: every step skips what already exists.
 set -euo pipefail
@@ -7,6 +7,8 @@ set -euo pipefail
 : "${AWS_PROFILE:?set AWS_PROFILE}"
 HOME_REGION="${HOME_REGION:-eu-west-1}"
 REPLICAS="${REPLICAS:-us-east-1 ap-northeast-1}"
+# The AWS resources keep their original "ghostline" names: renaming the
+# function would mean a new global endpoint URL.
 NAME="${FUNCTION_NAME:-ghostline}"
 TABLE="${TABLE_NAME:-ghostline-runs}"
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)

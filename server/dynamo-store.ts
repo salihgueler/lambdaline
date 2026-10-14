@@ -3,14 +3,13 @@
  * the Web Function serves from, so each Region reads and writes its local
  * replica.
  *
- * Table:  pk (S) = circuit date, sk (S) = player id
+ * Table:  pk (S) = circuit id, sk (S) = player id
+ * Circuits are fixed, so runs are kept: items carry no expiresAt.
  * GSI:    byTime, pk (S) + ticks (N), projects name/region/createdAt/playerId
  */
 import { ConditionalCheckFailedException, DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import type { LeaderboardEntry, RunStore, StoredRun } from './store.ts';
-
-const RETENTION_DAYS = 30;
 
 export class DynamoStore implements RunStore {
   readonly kind = 'dynamodb';
@@ -31,7 +30,7 @@ export class DynamoStore implements RunStore {
         new PutCommand({
           TableName: this.table,
           Item: {
-            pk: run.date,
+            pk: run.circuit,
             sk: run.playerId,
             playerId: run.playerId,
             name: run.name,
@@ -40,7 +39,6 @@ export class DynamoStore implements RunStore {
             inputs: run.inputs,
             region: run.region,
             createdAt: run.createdAt,
-            expiresAt: Math.floor(Date.parse(`${run.date}T00:00:00Z`) / 1000) + RETENTION_DAYS * 86_400,
           },
           // A player's slower run never overwrites their best one, even if two
           // requests from the same player race each other.
@@ -55,12 +53,12 @@ export class DynamoStore implements RunStore {
     }
   }
 
-  async getRun(date: string, playerId: string): Promise<StoredRun | null> {
-    const res = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: date, sk: playerId } }));
+  async getRun(circuit: string, playerId: string): Promise<StoredRun | null> {
+    const res = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: circuit, sk: playerId } }));
     const item = res.Item;
     if (!item) return null;
     return {
-      date,
+      circuit,
       playerId,
       name: String(item.name),
       ticks: Number(item.ticks),
@@ -71,13 +69,13 @@ export class DynamoStore implements RunStore {
     };
   }
 
-  async top(date: string, limit: number): Promise<LeaderboardEntry[]> {
+  async top(circuit: string, limit: number): Promise<LeaderboardEntry[]> {
     const res = await this.doc.send(
       new QueryCommand({
         TableName: this.table,
         IndexName: 'byTime',
         KeyConditionExpression: 'pk = :d',
-        ExpressionAttributeValues: { ':d': date },
+        ExpressionAttributeValues: { ':d': circuit },
         ScanIndexForward: true,
         Limit: limit,
       }),
@@ -91,7 +89,7 @@ export class DynamoStore implements RunStore {
     }));
   }
 
-  async rankOf(date: string, ticks: number): Promise<number> {
+  async rankOf(circuit: string, ticks: number): Promise<number> {
     let count = 0;
     let start: Record<string, unknown> | undefined;
     do {
@@ -100,7 +98,7 @@ export class DynamoStore implements RunStore {
           TableName: this.table,
           IndexName: 'byTime',
           KeyConditionExpression: 'pk = :d AND ticks < :t',
-          ExpressionAttributeValues: { ':d': date, ':t': ticks },
+          ExpressionAttributeValues: { ':d': circuit, ':t': ticks },
           Select: 'COUNT',
           ExclusiveStartKey: start,
         }),

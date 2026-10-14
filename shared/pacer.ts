@@ -1,7 +1,7 @@
 /**
- * The Pacer: a simple autopilot that drives the daily circuit so there is
+ * The Pacer: a simple autopilot that drives each circuit so there is
  * always a ghost to chase, even before anyone has raced. It is also a test
- * fixture: every generated track must be finishable by it.
+ * fixture: every circuit must be finishable by it.
  */
 import { dcos, dsin } from './dmath.ts';
 import { INPUT_DOWN, INPUT_LEFT, INPUT_RIGHT, INPUT_UP, MAX_TICKS, initialState, step, type CarState } from './sim.ts';

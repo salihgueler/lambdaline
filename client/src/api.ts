@@ -1,14 +1,14 @@
-/** Thin client for the Ghostline API served by the Web Function. */
+/** Thin client for the LambdaLine API served by the Web Function. */
 
 export interface CircuitInfo {
-  date: string;
+  id: string;
   number: number;
-  seed: number;
   name: string;
+  short: string;
+  blurb: string;
   length: number;
   pads: number;
   pacerTicks: number;
-  region: string;
 }
 
 export interface Entry {
@@ -59,15 +59,15 @@ async function getJson<T>(url: string): Promise<T> {
 }
 
 export const api = {
-  circuit: () => getJson<CircuitInfo>('/api/circuit'),
-  leaderboard: (date: string) => getJson<{ entries: Entry[]; region: string }>(`/api/leaderboard?date=${date}`),
-  ghost: (date: string, playerId: string) => getJson<Ghost>(`/api/ghost/${date}/${encodeURIComponent(playerId)}`),
+  circuits: () => getJson<{ circuits: CircuitInfo[]; region: string }>('/api/circuits'),
+  leaderboard: (circuit: string) => getJson<{ entries: Entry[]; region: string }>(`/api/leaderboard?circuit=${encodeURIComponent(circuit)}`),
+  ghost: (circuit: string, playerId: string) => getJson<Ghost>(`/api/ghost/${encodeURIComponent(circuit)}/${encodeURIComponent(playerId)}`),
   async whoami(): Promise<WhoAmI & { rttMs: number }> {
     const t0 = performance.now();
     const w = await getJson<WhoAmI>('/api/whoami');
     return { ...w, rttMs: Math.round(performance.now() - t0) };
   },
-  async submit(body: { date: string; playerId: string; name: string; inputs: string; claimedTicks: number }): Promise<SubmitResult> {
+  async submit(body: { circuit: string; playerId: string; name: string; inputs: string; claimedTicks: number }): Promise<SubmitResult> {
     const res = await fetch('/api/runs', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -89,10 +89,10 @@ export interface LiveRun {
 
 /** Subscribe to the live leaderboard. EventSource reconnects by itself. */
 export function live(
-  date: string,
+  circuit: string,
   on: { board(entries: Entry[]): void; run(r: LiveRun): void; hello(region: string, connections: number): void; status(ok: boolean): void },
 ): () => void {
-  const es = new EventSource(`/api/live?date=${date}`);
+  const es = new EventSource(`/api/live?circuit=${encodeURIComponent(circuit)}`);
   es.addEventListener('hello', (e) => {
     const d = JSON.parse((e as MessageEvent).data) as { region: string; connections: number };
     on.hello(d.region, d.connections);
@@ -104,13 +104,24 @@ export function live(
   return () => es.close();
 }
 
-const ID_KEY = 'ghostline.player';
-const NAME_KEY = 'ghostline.name';
-const MUTE_KEY = 'ghostline.muted';
+const ID_KEY = 'lambdaline.player';
+const NAME_KEY = 'lambdaline.name';
+const MUTE_KEY = 'lambdaline.muted';
+const CIRCUIT_KEY = 'lambdaline.circuit';
+// Keys from before the rename, read once so a returning player keeps their id and tag.
+const OLD_PREFIX = 'ghostline.';
+
+function migrated(key: string): string | null {
+  const v = localStorage.getItem(key);
+  if (v !== null) return v;
+  const old = localStorage.getItem(OLD_PREFIX + key.slice(key.indexOf('.') + 1));
+  if (old !== null) localStorage.setItem(key, old);
+  return old;
+}
 
 export const local = {
   playerId(): string {
-    let id = localStorage.getItem(ID_KEY);
+    let id = migrated(ID_KEY);
     if (!id) {
       id = crypto.randomUUID();
       localStorage.setItem(ID_KEY, id);
@@ -118,22 +129,28 @@ export const local = {
     return id;
   },
   name(): string {
-    return localStorage.getItem(NAME_KEY) ?? '';
+    return migrated(NAME_KEY) ?? '';
   },
   setName(n: string): void {
     localStorage.setItem(NAME_KEY, n);
   },
   muted(): boolean {
-    return localStorage.getItem(MUTE_KEY) === '1';
+    return migrated(MUTE_KEY) === '1';
   },
   setMuted(m: boolean): void {
     localStorage.setItem(MUTE_KEY, m ? '1' : '0');
   },
-  best(date: string): { ticks: number; inputs: string } | null {
-    const raw = localStorage.getItem(`ghostline.best.${date}`);
+  circuit(): string | null {
+    return localStorage.getItem(CIRCUIT_KEY);
+  },
+  setCircuit(id: string): void {
+    localStorage.setItem(CIRCUIT_KEY, id);
+  },
+  best(circuit: string): { ticks: number; inputs: string } | null {
+    const raw = localStorage.getItem(`lambdaline.best.${circuit}`);
     return raw ? (JSON.parse(raw) as { ticks: number; inputs: string }) : null;
   },
-  setBest(date: string, ticks: number, inputs: string): void {
-    localStorage.setItem(`ghostline.best.${date}`, JSON.stringify({ ticks, inputs }));
+  setBest(circuit: string, ticks: number, inputs: string): void {
+    localStorage.setItem(`lambdaline.best.${circuit}`, JSON.stringify({ ticks, inputs }));
   },
 };

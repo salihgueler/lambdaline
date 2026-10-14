@@ -1,5 +1,5 @@
 /**
- * Ghostline server entry point.
+ * LambdaLine server entry point.
  *
  * Locally:   AWS_LAMBDA_HTTP_ENDPOINT=127.0.0.1:8787 node dist/index.js
  * On Lambda: the runtime sets AWS_LAMBDA_HTTP_ENDPOINT and routes HTTPS traffic to it.
@@ -11,7 +11,7 @@ import { MemoryStore, type RunStore } from './store.ts';
 import { mountStatic } from './static.ts';
 
 const region = process.env.AWS_REGION ?? 'local';
-const version = process.env.GHOSTLINE_VERSION ?? 'dev';
+const version = process.env.LAMBDALINE_VERSION ?? 'dev';
 
 async function makeStore(): Promise<RunStore> {
   const table = process.env.TABLE_NAME;
@@ -23,7 +23,7 @@ async function makeStore(): Promise<RunStore> {
 
 const store = await makeStore();
 const { app } = createApp({ store, region, version });
-const files = await mountStatic(app, process.env.GHOSTLINE_STATIC_DIR ?? join(import.meta.dirname, 'client'));
+const files = await mountStatic(app, process.env.LAMBDALINE_STATIC_DIR ?? join(import.meta.dirname, 'client'));
 
 // Bind exactly what Lambda gives us. The fallback is loopback for local runs.
 const [host, port] = (process.env.AWS_LAMBDA_HTTP_ENDPOINT ?? '127.0.0.1:8787').split(':');

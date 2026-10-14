@@ -6,16 +6,15 @@ import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import { decodeInputs, encodeInputs } from '../shared/codec.ts';
 import { pacerInputs } from '../shared/pacer.ts';
-import { circuitFor, isValidDate, todayUtc } from '../shared/seed.ts';
+import { CIRCUITS, DEFAULT_CIRCUIT, circuitById } from '../shared/circuits.ts';
 import { replay } from '../shared/sim.ts';
-import { generateTrack, type Track } from '../shared/track.ts';
+import type { Track } from '../shared/track.ts';
 import { LiveHub } from './live.ts';
 import type { LeaderboardEntry, RunStore } from './store.ts';
 
 export const PACER_ID = 'pacer';
 const NAME_RE = /^[A-Za-z0-9 ._-]{2,16}$/;
 const ID_RE = /^[a-f0-9-]{16,40}$/;
-const HISTORY_DAYS = 7;
 
 interface Circuit {
   track: Track;
@@ -37,33 +36,28 @@ export function createApp(opts: AppOptions) {
   const startedAt = now();
   let requestsServed = 0;
 
-  // Circuits are pure functions of the date, so each environment builds a
-  // circuit once and keeps it for its whole life.
+  // Circuits are fixed, so each environment builds a circuit (and its Pacer
+  // run) the first time it is asked for and keeps it for its whole life.
   const circuits = new Map<string, Circuit>();
-  function circuit(date: string): Circuit {
-    let c = circuits.get(date);
+  function circuit(id: string): Circuit {
+    let c = circuits.get(id);
     if (!c) {
-      const track = generateTrack(circuitFor(date).seed);
+      const track = (circuitById(id) ?? CIRCUITS[0]).build();
       const inputs = pacerInputs(track);
       const r = replay(track, inputs);
       c = { track, pacer: { inputs: encodeInputs(inputs), ticks: r.ticks, lapTicks: r.lapTicks } };
-      circuits.set(date, c);
-      if (circuits.size > HISTORY_DAYS + 2) circuits.delete(circuits.keys().next().value as string);
+      circuits.set(id, c);
     }
     return c;
   }
 
-  function withPacer(date: string, entries: LeaderboardEntry[]): LeaderboardEntry[] {
-    const p = circuit(date).pacer;
+  function withPacer(id: string, entries: LeaderboardEntry[]): LeaderboardEntry[] {
+    const p = circuit(id).pacer;
     const pacer: LeaderboardEntry = { playerId: PACER_ID, name: 'PACER', ticks: p.ticks, region: 'sim', createdAt: 0 };
     return [...entries, pacer].sort((a, b) => a.ticks - b.ticks || a.createdAt - b.createdAt).slice(0, 10);
   }
 
-  function allowedDate(date: string): boolean {
-    if (!isValidDate(date)) return false;
-    const age = (Date.parse(`${todayUtc(now())}T00:00:00Z`) - Date.parse(`${date}T00:00:00Z`)) / 86_400_000;
-    return age >= 0 && age <= HISTORY_DAYS;
-  }
+  const known = (id: string): boolean => circuitById(id) !== undefined;
 
   const hub = new LiveHub(store, withPacer, opts.liveIntervalMs ?? 2000);
   const app = new Hono();
@@ -72,7 +66,7 @@ export function createApp(opts: AppOptions) {
     requestsServed++;
     const t0 = performance.now();
     await next();
-    c.header('x-ghostline-region', region);
+    c.header('x-lambdaline-region', region);
     c.header('cache-control', c.res.headers.get('cache-control') ?? 'no-store');
     if (c.req.path !== '/api/live') {
       console.log(
@@ -103,30 +97,36 @@ export function createApp(opts: AppOptions) {
     }),
   );
 
+  const info = (id: string) => {
+    const def = circuitById(id) ?? CIRCUITS[0];
+    const { track, pacer } = circuit(def.id);
+    return { id: def.id, number: def.number, name: def.name, short: def.short, blurb: def.blurb, length: Math.round(track.length), pads: track.pads.length, pacerTicks: pacer.ticks };
+  };
+
+  app.get('/api/circuits', (c) => c.json({ circuits: CIRCUITS.map((d) => info(d.id)), region }));
+
   app.get('/api/circuit', (c) => {
-    const date = c.req.query('date') ?? todayUtc(now());
-    if (!allowedDate(date)) return c.json({ error: 'unknown circuit date' }, 400);
-    const info = circuitFor(date);
-    const { track, pacer } = circuit(date);
-    return c.json({ ...info, length: Math.round(track.length), pads: track.pads.length, pacerTicks: pacer.ticks, region });
+    const id = c.req.query('circuit') ?? DEFAULT_CIRCUIT;
+    if (!known(id)) return c.json({ error: 'unknown circuit' }, 400);
+    return c.json({ ...info(id), region });
   });
 
   app.get('/api/leaderboard', async (c) => {
-    const date = c.req.query('date') ?? todayUtc(now());
-    if (!allowedDate(date)) return c.json({ error: 'unknown circuit date' }, 400);
-    const entries = withPacer(date, await store.top(date, 10));
-    return c.json({ date, entries, region });
+    const id = c.req.query('circuit') ?? DEFAULT_CIRCUIT;
+    if (!known(id)) return c.json({ error: 'unknown circuit' }, 400);
+    const entries = withPacer(id, await store.top(id, 10));
+    return c.json({ circuit: id, entries, region });
   });
 
-  app.get('/api/ghost/:date/:playerId', async (c) => {
-    const { date, playerId } = c.req.param();
-    if (!allowedDate(date)) return c.json({ error: 'unknown circuit date' }, 400);
+  app.get('/api/ghost/:circuit/:playerId', async (c) => {
+    const { circuit: id, playerId } = c.req.param();
+    if (!known(id)) return c.json({ error: 'unknown circuit' }, 400);
     if (playerId === PACER_ID) {
-      const p = circuit(date).pacer;
+      const p = circuit(id).pacer;
       return c.json({ playerId, name: 'PACER', ticks: p.ticks, lapTicks: p.lapTicks, inputs: p.inputs, region: 'sim' });
     }
     if (!ID_RE.test(playerId)) return c.json({ error: 'bad player id' }, 400);
-    const run = await store.getRun(date, playerId);
+    const run = await store.getRun(id, playerId);
     if (!run) return c.json({ error: 'no ghost' }, 404);
     // Ghosts never change for a given best time, so browsers can cache them briefly.
     c.header('cache-control', 'public, max-age=30');
@@ -134,25 +134,23 @@ export function createApp(opts: AppOptions) {
   });
 
   app.post('/api/runs', bodyLimit({ maxSize: 48 * 1024, onError: (c) => c.json({ error: 'run too large' }, 413) }), async (c) => {
-    let body: { date?: unknown; playerId?: unknown; name?: unknown; inputs?: unknown; claimedTicks?: unknown };
+    let body: { circuit?: unknown; playerId?: unknown; name?: unknown; inputs?: unknown; claimedTicks?: unknown };
     try {
       body = await c.req.json();
     } catch {
       return c.json({ error: 'invalid json' }, 400);
     }
-    const date = typeof body.date === 'string' ? body.date : '';
+    const id = typeof body.circuit === 'string' ? body.circuit : '';
     const playerId = typeof body.playerId === 'string' ? body.playerId : '';
     const name = typeof body.name === 'string' ? body.name.trim() : '';
-    if (!allowedDate(date) || Date.parse(`${todayUtc(now())}T00:00:00Z`) - Date.parse(`${date}T00:00:00Z`) > 86_400_000) {
-      return c.json({ error: 'this circuit is closed' }, 400);
-    }
+    if (!known(id)) return c.json({ error: 'unknown circuit' }, 400);
     if (!ID_RE.test(playerId) || playerId === PACER_ID) return c.json({ error: 'bad player id' }, 400);
     if (!NAME_RE.test(name)) return c.json({ error: 'name must be 2-16 letters, digits, spaces, dots, dashes or underscores' }, 400);
     const inputs = typeof body.inputs === 'string' ? decodeInputs(body.inputs) : null;
     if (!inputs) return c.json({ error: 'malformed input log' }, 400);
 
     // The official time comes from replaying the inputs here, never from the client.
-    const { track } = circuit(date);
+    const { track } = circuit(id);
     const t0 = performance.now();
     const result = replay(track, inputs);
     const replayMs = performance.now() - t0;
@@ -160,14 +158,14 @@ export function createApp(opts: AppOptions) {
 
     const claimed = typeof body.claimedTicks === 'number' ? body.claimedTicks : null;
     if (claimed !== null && claimed !== result.ticks) {
-      console.warn(JSON.stringify({ msg: 'claimed time differs from replay', date, playerId, claimed, replayed: result.ticks }));
+      console.warn(JSON.stringify({ msg: 'claimed time differs from replay', circuit: id, playerId, claimed, replayed: result.ticks }));
     }
     if (!result.finished) {
       return c.json({ verified: false, reason: 'the replay did not cross the finish line', replayedTicks: result.ticks, replayMs, region }, 422);
     }
 
     const stored = await store.putIfFaster({
-      date,
+      circuit: id,
       playerId,
       name,
       ticks: result.ticks,
@@ -176,10 +174,10 @@ export function createApp(opts: AppOptions) {
       region,
       createdAt: now(),
     });
-    const rank = await store.rankOf(date, result.ticks);
-    const pacerTicks = circuit(date).pacer.ticks;
+    const rank = await store.rankOf(id, result.ticks);
+    const pacerTicks = circuit(id).pacer.ticks;
     const displayRank = rank + (pacerTicks < result.ticks ? 1 : 0);
-    if (stored) hub.publishRun(date, { playerId, name, ticks: result.ticks, rank: displayRank, region });
+    if (stored) hub.publishRun(id, { playerId, name, ticks: result.ticks, rank: displayRank, region });
     return c.json({
       verified: true,
       ticks: result.ticks,
@@ -196,14 +194,14 @@ export function createApp(opts: AppOptions) {
   });
 
   app.get('/api/live', (c) => {
-    const date = c.req.query('date') ?? todayUtc(now());
-    if (!allowedDate(date)) return c.json({ error: 'unknown circuit date' }, 400);
+    const id = c.req.query('circuit') ?? DEFAULT_CIRCUIT;
+    if (!known(id)) return c.json({ error: 'unknown circuit' }, 400);
     c.header('x-accel-buffering', 'no');
     return streamSSE(c, async (stream) => {
-      let id = 0;
+      let seq = 0;
       const queue: string[] = [];
       let wake: (() => void) | null = null;
-      const unsubscribe = hub.subscribe(date, (event) => {
+      const unsubscribe = hub.subscribe(id, (event) => {
         queue.push(JSON.stringify(event));
         wake?.();
       });
@@ -221,7 +219,7 @@ export function createApp(opts: AppOptions) {
           while (queue.length > 0) {
             const data = queue.shift() as string;
             const type = (JSON.parse(data) as { type: string }).type;
-            await stream.writeSSE({ event: type, data, id: String(++id) });
+            await stream.writeSSE({ event: type, data, id: String(++seq) });
           }
           await new Promise<void>((resolve) => {
             wake = resolve;

@@ -202,11 +202,67 @@ input:focus-visible {
   letter-spacing: 0.18em;
 }
 
+.circuit-pick {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.pick {
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: rgba(125, 249, 255, 0.04);
+  border: 1px solid rgba(125, 249, 255, 0.16);
+  border-radius: 6px;
+  padding: 7px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition:
+    color 0.15s,
+    border-color 0.15s,
+    background 0.15s;
+}
+
+.pick .num {
+  color: var(--signal);
+  margin-right: 6px;
+}
+
+.pick:hover {
+  color: var(--text);
+  border-color: rgba(125, 249, 255, 0.4);
+}
+
+.pick.on {
+  color: var(--text);
+  background: rgba(125, 249, 255, 0.12);
+  border-color: rgba(125, 249, 255, 0.7);
+  box-shadow: 0 0 18px rgba(125, 249, 255, 0.18);
+}
+
+.pick:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
 .circuit-name {
-  font-size: 28px;
+  font-size: 24px;
   font-weight: 600;
-  margin: 6px 0 14px;
+  line-height: 1.15;
+  margin: 6px 0 4px;
   letter-spacing: 0.01em;
+}
+
+.circuit-blurb {
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 14px;
 }
 
 .circuit-body {

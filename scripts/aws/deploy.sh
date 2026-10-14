@@ -9,6 +9,8 @@ set -euo pipefail
 : "${AWS_PROFILE:?set AWS_PROFILE}"
 HOME_REGION="${HOME_REGION:-eu-west-1}"
 REGIONS="${REGIONS:-eu-west-1 us-east-1 ap-northeast-1}"
+# The AWS resources keep their original "ghostline" names: renaming the
+# function would mean a new global endpoint URL.
 NAME="${FUNCTION_NAME:-ghostline}"
 TABLE="${TABLE_NAME:-ghostline-runs}"
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
@@ -27,7 +29,7 @@ JSON
 )
 SERVICE=$(cat <<JSON
 {"executionRoleArn":"$ROLE_ARN","timeoutSeconds":300,"maxConcurrencyPerEnvironment":96,
- "environmentVariables":{"TABLE_NAME":"$TABLE","GHOSTLINE_VERSION":"$VERSION","NODE_OPTIONS":"--enable-source-maps"},
+ "environmentVariables":{"TABLE_NAME":"$TABLE","LAMBDALINE_VERSION":"$VERSION","NODE_OPTIONS":"--enable-source-maps"},
  "telemetryConfig":{"loggingConfig":{"applicationLogLevel":"INFO","systemLogLevel":"INFO"}}}
 JSON
 )

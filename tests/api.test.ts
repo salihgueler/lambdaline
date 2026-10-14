@@ -2,14 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { encodeInputs } from '../shared/codec.ts';
 import { pacerInputs } from '../shared/pacer.ts';
-import { circuitFor } from '../shared/seed.ts';
+import { circuitById } from '../shared/circuits.ts';
 import { INPUT_UP, replay } from '../shared/sim.ts';
-import { generateTrack } from '../shared/track.ts';
 import { createApp } from '../server/app.ts';
 import { MemoryStore } from '../server/store.ts';
 
-const DATE = '2026-10-13';
-const now = () => Date.parse(`${DATE}T12:00:00Z`);
+const CIRCUIT = 'pankow';
+const now = () => Date.parse('2026-10-14T12:00:00Z');
 const ID_A = '0d6f1d1c-6a1f-4a55-9a26-6e8c1d6b1a11';
 const ID_B = '7b2c4e0a-1f3d-4b6e-8c9a-2d5e7f1a3b22';
 
@@ -22,47 +21,47 @@ async function post(app: ReturnType<typeof setup>['app'], body: unknown) {
   return { status: res.status, json: (await res.json()) as Record<string, unknown> };
 }
 
-const track = generateTrack(circuitFor(DATE).seed);
+const track = circuitById(CIRCUIT)!.build();
 const fast = pacerInputs(track, 1.12);
 const slow = pacerInputs(track, 0.9);
 
 test('a valid run is verified, timed by the server and ranked', async () => {
   const { app } = setup();
   const expected = replay(track, fast).ticks;
-  const r = await post(app, { date: DATE, playerId: ID_A, name: 'Salih', inputs: encodeInputs(fast), claimedTicks: 1 });
+  const r = await post(app, { circuit: CIRCUIT, playerId: ID_A, name: 'Salih', inputs: encodeInputs(fast), claimedTicks: 1 });
   assert.equal(r.status, 200);
   assert.equal(r.json.verified, true);
   assert.equal(r.json.ticks, expected, 'server ignores the claimed time');
   assert.equal(r.json.desync, true);
-  const board = (await (await app.request(`/api/leaderboard?date=${DATE}`)).json()) as { entries: Array<{ playerId: string }> };
+  const board = (await (await app.request(`/api/leaderboard?circuit=${CIRCUIT}`)).json()) as { entries: Array<{ playerId: string }> };
   assert.equal(board.entries[0].playerId, ID_A);
   assert.ok(board.entries.some((e) => e.playerId === 'pacer'));
 });
 
 test('a slower run never replaces a personal best', async () => {
   const { app } = setup();
-  await post(app, { date: DATE, playerId: ID_A, name: 'Salih', inputs: encodeInputs(fast) });
-  const r = await post(app, { date: DATE, playerId: ID_A, name: 'Salih', inputs: encodeInputs(slow) });
+  await post(app, { circuit: CIRCUIT, playerId: ID_A, name: 'Salih', inputs: encodeInputs(fast) });
+  const r = await post(app, { circuit: CIRCUIT, playerId: ID_A, name: 'Salih', inputs: encodeInputs(slow) });
   assert.equal(r.json.verified, true);
   assert.equal(r.json.personalBest, false);
-  const ghost = (await (await app.request(`/api/ghost/${DATE}/${ID_A}`)).json()) as { ticks: number };
+  const ghost = (await (await app.request(`/api/ghost/${CIRCUIT}/${ID_A}`)).json()) as { ticks: number };
   assert.equal(ghost.ticks, replay(track, fast).ticks);
 });
 
-test('unfinished, malformed and out-of-window runs are rejected', async () => {
+test('unfinished, malformed and unknown-circuit runs are rejected', async () => {
   const { app } = setup();
-  const dnf = await post(app, { date: DATE, playerId: ID_B, name: 'Bot', inputs: encodeInputs(new Uint8Array(600).fill(INPUT_UP)) });
+  const dnf = await post(app, { circuit: CIRCUIT, playerId: ID_B, name: 'Bot', inputs: encodeInputs(new Uint8Array(600).fill(INPUT_UP)) });
   assert.equal(dnf.status, 422);
   assert.equal(dnf.json.verified, false);
-  assert.equal((await post(app, { date: DATE, playerId: ID_B, name: 'Bot', inputs: 'not base64!' })).status, 400);
-  assert.equal((await post(app, { date: '2026-10-01', playerId: ID_B, name: 'Bot', inputs: encodeInputs(fast) })).status, 400);
-  assert.equal((await post(app, { date: DATE, playerId: 'pacer', name: 'Bot', inputs: encodeInputs(fast) })).status, 400);
-  assert.equal((await post(app, { date: DATE, playerId: ID_B, name: '<script>', inputs: encodeInputs(fast) })).status, 400);
+  assert.equal((await post(app, { circuit: CIRCUIT, playerId: ID_B, name: 'Bot', inputs: 'not base64!' })).status, 400);
+  assert.equal((await post(app, { circuit: 'nowhere', playerId: ID_B, name: 'Bot', inputs: encodeInputs(fast) })).status, 400);
+  assert.equal((await post(app, { circuit: CIRCUIT, playerId: 'pacer', name: 'Bot', inputs: encodeInputs(fast) })).status, 400);
+  assert.equal((await post(app, { circuit: CIRCUIT, playerId: ID_B, name: '<script>', inputs: encodeInputs(fast) })).status, 400);
 });
 
 test('live stream says hello and pushes a new run', async () => {
   const { app } = setup();
-  const res = await app.request(`/api/live?date=${DATE}`);
+  const res = await app.request(`/api/live?circuit=${CIRCUIT}`);
   assert.equal(res.headers.get('content-type'), 'text/event-stream');
   const reader = (res.body as ReadableStream<Uint8Array>).getReader();
   const dec = new TextDecoder();
@@ -78,7 +77,33 @@ test('live stream says hello and pushes a new run', async () => {
   };
   assert.ok(await read('event: hello'));
   assert.ok(await read('event: leaderboard'));
-  await post(app, { date: DATE, playerId: ID_B, name: 'Ana', inputs: encodeInputs(fast) });
+  await post(app, { circuit: CIRCUIT, playerId: ID_B, name: 'Ana', inputs: encodeInputs(fast) });
   assert.ok(await read('"name":"Ana"'));
   await reader.cancel();
+});
+
+test('the circuit list has all three circuits with their Pacer times', async () => {
+  const { app } = setup();
+  const body = (await (await app.request('/api/circuits')).json()) as { circuits: Array<{ id: string; pacerTicks: number; length: number }> };
+  assert.deepEqual(
+    body.circuits.map((c) => c.id),
+    ['pankow', 'lambda', 'bucket'],
+  );
+  for (const c of body.circuits) assert.ok(c.pacerTicks > 0 && c.length > 900, c.id);
+});
+
+test('each circuit has its own board, and a run only counts on its own circuit', async () => {
+  const { app } = setup();
+  const ok = await post(app, { circuit: 'pankow', playerId: ID_A, name: 'Salih', inputs: encodeInputs(fast) });
+  assert.equal(ok.status, 200);
+  const pankow = (await (await app.request('/api/leaderboard?circuit=pankow')).json()) as { entries: Array<{ playerId: string }> };
+  assert.ok(pankow.entries.some((e) => e.playerId === ID_A), 'the run is on its own board');
+  const lambda = (await (await app.request('/api/leaderboard?circuit=lambda')).json()) as { entries: Array<{ playerId: string }> };
+  assert.deepEqual(
+    lambda.entries.map((e) => e.playerId),
+    ['pacer'],
+  );
+  // The same inputs replayed on the λ circuit hit walls and never finish.
+  const wrong = await post(app, { circuit: 'lambda', playerId: ID_B, name: 'Bot', inputs: encodeInputs(fast) });
+  assert.equal(wrong.status, 422);
 });

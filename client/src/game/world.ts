@@ -530,7 +530,7 @@ export function buildTrack(track: Track, label: string, fog: THREE.Color, fogDen
   for (const pad of track.pads) group.add(buildPad(track, banks, pad.s0, pad.s1, pad.lateral, pad.halfWidth, padMat));
 
   // Holographic circuit signs on the outside of a few straights.
-  const signTex = textTexture([label.toUpperCase(), 'GHOSTLINE · DAILY CIRCUIT'], { width: 1024, height: 256, color: '#7df9ff' });
+  const signTex = textTexture([label.toUpperCase(), 'LAMBDALINE · REPLAYED ON AWS LAMBDA'], { width: 1024, height: 256, color: '#7df9ff' });
   const signMat = new THREE.MeshBasicMaterial({ map: signTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false });
   for (const frac of [0.33, 0.71]) {
     const i = Math.floor(n * frac);
