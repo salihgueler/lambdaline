@@ -25,9 +25,17 @@ sleep 10
 
 for r in $REPLICAS; do
   aws dynamodb update-table --table-name "$TABLE" --region "$HOME_REGION" --replica-updates "[{\"Delete\":{\"RegionName\":\"$r\"}}]" >/dev/null 2>&1 && echo "removing replica $r" || true
-  sleep 60
+  # One replica change at a time: wait until this one is gone before the next.
+  for _ in $(seq 1 90); do
+    left=$(aws dynamodb describe-table --table-name "$TABLE" --region "$HOME_REGION" --query "length(Table.Replicas[?RegionName=='$r'] || \`[]\`)" --output text 2>/dev/null || echo 0)
+    [ "$left" = "0" ] && break
+    sleep 10
+  done
 done
-aws dynamodb delete-table --table-name "$TABLE" --region "$HOME_REGION" >/dev/null 2>&1 && echo "deleted table" || true
+# The home table can only be deleted once no replica is left, so report a failure instead of hiding it.
+if aws dynamodb describe-table --table-name "$TABLE" --region "$HOME_REGION" >/dev/null 2>&1; then
+  aws dynamodb delete-table --table-name "$TABLE" --region "$HOME_REGION" >/dev/null && echo "deleted table" || echo "could not delete table $TABLE, run teardown again in a few minutes" >&2
+fi
 
 # Empty the versioned bucket, then delete it.
 VERSIONS=$(mktemp)
