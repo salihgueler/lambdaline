@@ -1,8 +1,8 @@
 # Keeping a racing leaderboard honest with AWS Lambda Web Functions
 
-This morning I drove three laps of the Großer Preis von Pankow in 1:00.617. That put me 18 seconds ahead of the Pacer, the autopilot that sets a reference time on every circuit, and at the top of the board. The board only means something if nobody can open the browser's developer tools and post 0:30.000 instead.
+Today I drove three laps of the Großer Preis von Pankow in {{V2_TIME}}. That put me {{GAP_TO_PACER}} seconds ahead of the Pacer, the autopilot that sets a reference time on every circuit, and at the top of the board. The board only means something if nobody can open the browser's developer tools and post 0:30.000 instead.
 
-So my browser never sends a lap time. It sends the 3,637 ticks of input I recorded, one byte per tick (a tick is 1/60 of a second), and a Node.js server running on AWS Lambda Web Functions replays them with the same physics code before the run reaches the leaderboard. My whole run packed down to 354 bytes.
+So my browser never sends a lap time. It sends the {{V2_TICKS}} ticks of input I recorded, one byte per tick (a tick is 1/60 of a second), and a Node.js server running on AWS Lambda Web Functions replays them with the same physics code before the run reaches the leaderboard. My whole run packed down to {{V2_BYTES}} bytes.
 
 In this walkthrough, you build the same setup: a TypeScript game whose server replays every run, served from three AWS Regions behind one URL. It's a 300-level post. You should be comfortable with Node.js and the AWS Command Line Interface (AWS CLI).
 
@@ -10,7 +10,7 @@ You can [play LambdaLine](https://wbbn17qdbf81f1zj.lambda-web.global.on.aws) and
 
 ## The game
 
-LambdaLine is a three.js time-trial racer with three circuits. Großer Preis von Pankow is a procedural layout with sweepers over rolling hills. Lambda-Ring traces the outline of the AWS Lambda λ, so it has one long diagonal and a hairpin at every tip. S3 Bucket Speedway follows the outline of the Amazon Simple Storage Service (Amazon S3) bucket icon and is mostly long straights. You race up to three ghosts, which are other players' best runs replayed in your browser.
+LambdaLine is a three.js time-trial racer with three circuits. Großer Preis von Pankow is a procedural layout with sweepers over rolling hills. Lambda-Ring traces the outline of the AWS Lambda λ, so it has one long diagonal and a hairpin at every tip. S3 Bucket Speedway follows the outline of the Amazon Simple Storage Service (Amazon S3) bucket icon and is mostly long straights. You pick any number of ghosts from the board. Ghosts are other players' best runs, replayed in your browser.
 
 Everything is TypeScript. The client is React and Vite, the server is [Hono](https://hono.dev/), and one `shared/` folder holds the simulation that both sides run.
 
@@ -68,9 +68,9 @@ export const INPUT_MASK = 31;
 
 The less obvious part is trigonometry. The ECMAScript specification lets engines implement `Math.sin`, `Math.cos` and `Math.atan2` with different precision, so a run recorded in one engine could finish a tick later in another. Everything the simulation touches goes through `shared/dmath.ts`, which builds sine, cosine and arctangent from Taylor series that use only `+`, `-`, `*`, `/` and `Math.sqrt`. IEEE 754 specifies those exactly, so every engine gets the same result.
 
-I verified this between V8 on my Mac and the official Lambda Node.js 24 Arm64 container image, and the Pacer finished in the same tick count in both. I haven't tested Firefox or Safari yet, so treat cross-engine determinism there as unproven.
+I verified this between V8 on my Mac and the official Lambda Node.js 24 Arm64 container image, and the Pacer finished in the same tick count in both. The server also logs a warning whenever the time a browser reports differs from the replay. I've raced the game in Safari, and since launch that warning has only fired for my own deliberately tampered test run. I haven't run a controlled test in Firefox or Safari yet.
 
-The input log is run-length encoded and then base64url encoded (`shared/codec.ts`). Steady driving packs small. My 3,637-tick run is 354 bytes, and the Pacer, whose steering flips almost every tick, is close to the worst case at about 4 KB.
+The input log is run-length encoded and then base64url encoded (`shared/codec.ts`). Steady driving packs small. My {{V2_TICKS}}-tick run is {{V2_BYTES}} bytes. The Pacer changes its steering every two or three ticks, so it comes close to the worst case at about 6 KB on Lambda-Ring.
 
 ## Step 2: Write a plain Node.js server
 
@@ -110,9 +110,12 @@ AWS_LAMBDA_HTTP_ENDPOINT=127.0.0.1:8787 node dist/index.js
 
 ## Step 3: Replay every run before it counts
 
-`POST /api/runs` receives the circuit id, the player id, a driver tag and the encoded input log. The body is capped at 48 KB. This is the core of the route in `server/app.ts`:
+`POST /api/runs` receives the circuit id, the physics version, the player id, a driver tag and the encoded input log. The body is capped at 48 KB. This is the core of the route in `server/app.ts`:
 
 ```ts
+// A browser still running an older build drives older physics. Its run cannot replay here.
+if (body.sim !== undefined && body.sim !== SIM_VERSION) return c.json({ error: 'the game was updated, reload the page to race on the new physics' }, 409);
+
 // The official time comes from replaying the inputs here, never from the client.
 const { track } = circuit(id);
 const t0 = performance.now();
@@ -125,7 +128,7 @@ if (!result.finished) {
 }
 
 const stored = await store.putIfFaster({
-  circuit: id,
+  circuit: board(id),
   playerId,
   name,
   ticks: result.ticks,
@@ -136,13 +139,14 @@ const stored = await store.putIfFaster({
 });
 ```
 
-1. `circuit(id)` builds the track and the Pacer run once per execution environment and keeps them in a `Map`. Every later request in that environment reuses them.
-2. The client sends the time it saw, but only to log a desync. The server's tick count is the official time.
-3. A run that never crosses the finish line gets a `422`. I tested this with a throttle-only log that claimed 1,200 ticks. The server rejected it after a 5.14 ms replay.
-4. `putIfFaster` is a conditional write: `attribute_not_exists(sk) OR ticks > :t`. DynamoDB rejects a slower run from the same player, even when two requests race each other.
-5. The `server-timing` header lets the finish card show how long the replay took on Lambda.
+1. A run recorded with different physics would replay to a different time, so the server refuses it with a `409` before replaying anything. Step 6 shows when that happens.
+2. `circuit(id)` builds the track and the Pacer run once per execution environment and keeps them in a `Map`. Every later request in that environment reuses them.
+3. The client sends the time it saw, but only to log a desync. The server's tick count is the official time.
+4. A run that never crosses the finish line gets a `422`. I tested this with a throttle-only log that claimed 1,200 ticks. The server rejected it after a 3.5 ms replay.
+5. `board(id)` turns `pankow` into `pankow@v2`, so each physics version has its own leaderboard. `putIfFaster` is a conditional write: `attribute_not_exists(sk) OR ticks > :t`. DynamoDB rejects a slower run from the same player, even when two requests race each other.
+6. The `server-timing` header lets the finish card show how long the replay took on Lambda.
 
-Valid replays took between 1.6 and 3.3 ms on Lambda in my tests. That work runs on the environment's shared event loop, so a 5 ms replay holds up every other request in that environment for 5 ms. At this size, that's fine. For heavier validation, move the work to `worker_threads` or lower `maxConcurrencyPerEnvironment`. I set it to 96.
+Once an environment had warmed up, valid replays took between 1.2 and 2.1 ms on Lambda in my tests. The first replay in a new environment took up to 8.4 ms while V8 compiled the simulation. That work runs on the environment's shared event loop, so an 8 ms replay holds up every other request in that environment for 8 ms. At this size, that's fine. For heavier validation, move the work to `worker_threads` or lower `maxConcurrencyPerEnvironment`. I set it to 96.
 
 The following image shows a race in progress on Lambda-Ring.
 
@@ -221,12 +225,13 @@ AWS_PROFILE=<your-profile> CANARY=10 ./scripts/aws/deploy.sh  # 10 percent of gl
 AWS_PROFILE=<your-profile> PROMOTE=1 ./scripts/aws/deploy.sh  # all global traffic
 ```
 
-I used this today to ship the circuit picker and the rename from Ghostline to LambdaLine. Pankow keeps the seed of the layout I raced this morning, so my 1:00.617 replayed to the same tick against the new code before I moved it onto the new board.
+I used this for the physics change. The first version snapped the steering to full lock and moved the car exactly where its nose pointed, which felt stiff. Version 2 ramps the steering and lets the car slide. A run only replays against the physics it was driven with, so the server keys each board by physics version (`pankow@v2`), and old runs stay in the table under their old keys. I deployed version 2 to the `dev` endpoint first and raced it there while the public game stayed on version 1. Then `PROMOTE=1` moved the global endpoint. A browser tab still running the old build sends `sim: 1` with its run, and the server answers `409` with a reload message instead of timing the run against the wrong physics.
 
 ## Trade-offs I'd flag before you copy this
 
 - **The endpoint has no auth and no rate limit.** Anyone can post a run under any driver tag. The time still has to come from a valid replay, but I'd set a rate limit on the endpoint before sharing the link widely.
 - **The function scales to zero.** After an idle period, the first requests took 145 to 185 ms instead of about 40 ms.
+- **Don't canary a physics change.** Requests aren't pinned to a revision, so during a 90/10 split a page loaded from one revision can submit its run to the other. I promote physics changes in one step.
 - **Distance still matters.** Forcing a request from Germany to Tokyo took about 0.8 seconds round trip, which is why the latency routing is worth having.
 - **Teardown takes a few minutes.** Removing DynamoDB replicas isn't instant, and the table can't be deleted while a replica removal is still running. My first teardown script waited a fixed 60 seconds and silently left the table behind. The current version waits for each replica.
 
@@ -242,9 +247,9 @@ The script asks you to type the function name, then deletes both endpoints, the 
 
 ## Conclusion
 
-The browser plays the game, and the server decides what counts. A few milliseconds of replay on a Lambda web function turns 354 bytes of key presses into an official time, and one global endpoint serves that check from the Region closest to the player. The same pattern fits anything where the client can't be trusted with the result, such as puzzle scores or speedrun timers.
+The browser plays the game, and the server decides what counts. A few milliseconds of replay on a Lambda web function turns {{V2_BYTES}} bytes of key presses into an official time, and one global endpoint serves that check from the Region closest to the player. The same pattern fits anything where the client can't be trusted with the result, such as puzzle scores or speedrun timers.
 
-[Play LambdaLine](https://wbbn17qdbf81f1zj.lambda-web.global.on.aws), clone the [repository]({{REPO_URL}}), and if you beat 1:00.617 on Pankow, post your time in the comments.
+[Play LambdaLine](https://wbbn17qdbf81f1zj.lambda-web.global.on.aws), clone the [repository]({{REPO_URL}}), and if you beat {{V2_TIME}} on Pankow, post your time in the comments.
 
 ## Resources
 
