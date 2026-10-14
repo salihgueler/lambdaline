@@ -46,6 +46,8 @@ export interface HudState {
   player: [number, number] | null;
   ghosts: Array<{ x: number; z: number; self: boolean; name: string }>;
   attractName: string | null;
+  /** Player id of the ghost the title camera is following. */
+  followId: string | null;
 }
 
 export interface FinishResult {
@@ -75,6 +77,10 @@ interface GhostRunner {
 const FOG = new THREE.Color(0x18122c);
 const FOG_DENSITY = 0.0017;
 const DRIFT_TIERS = [36, 78, 126];
+/** Ghosts closer than this to another ghost start to fade. */
+const CROWD_RADIUS = 7;
+/** Name tags shown at once, nearest the camera first. */
+const MAX_TAGS = 4;
 
 export class Engine {
   private readonly renderer: THREE.WebGLRenderer;
@@ -104,6 +110,8 @@ export class Engine {
   private frame = 0;
   private raf = 0;
   private attractTick = 0;
+  /** Player id of the ghost the title-screen camera follows. Null means the fastest one. */
+  private follow: string | null = null;
   private camPos = new THREE.Vector3(0, 60, -120);
   private camLook = new THREE.Vector3();
   private shake = 0;
@@ -225,6 +233,7 @@ export class Engine {
   setGhosts(list: GhostData[]): void {
     for (const g of this.ghosts) {
       this.scene.remove(g.car.root, g.tag, g.trail.mesh);
+      disposeGhost(g);
     }
     this.ghosts = [];
     const track = this.track;
@@ -239,6 +248,15 @@ export class Engine {
       const state = initialState(track);
       this.ghosts.push({ data, car, tag, trail, state, prev: cloneState(state), progress });
     });
+  }
+
+  /** Pick which ghost the title-screen camera follows. Unknown ids fall back to the fastest. */
+  setFollow(playerId: string | null): void {
+    this.follow = playerId;
+  }
+
+  private followed(): GhostRunner | undefined {
+    return this.ghosts.find((g) => g.data.playerId === this.follow) ?? this.ghosts[0];
   }
 
   startAttract(): void {
@@ -401,7 +419,20 @@ export class Engine {
       this.emitSparks(s);
     }
 
-    for (const g of this.ghosts) {
+    // With many ghosts the grid is a pile of cars. Each ghost fades by how many
+    // others sit within a few meters of it, and only the few nearest the camera
+    // (plus the one being followed) keep a name tag.
+    const pos = this.ghosts.map((g) => g.car.root.position);
+    const followed = this.mode === 'attract' ? this.followed() : undefined;
+    const tagged = new Set(
+      this.ghosts
+        .map((g, i) => ({ g, d: pos[i].distanceTo(this.camera.position) }))
+        .sort((a, b) => a.d - b.d)
+        .slice(0, MAX_TAGS)
+        .map((x) => x.g),
+    );
+    if (followed) tagged.add(followed);
+    for (const [i, g] of this.ghosts.entries()) {
       place(g.car, track, banks, g.prev, g.state, alpha, this.time);
       const gi = g.state.tick - 1;
       const thr = gi >= 0 && gi < g.data.inputs.length ? g.data.inputs[gi] & 1 : 0;
@@ -413,12 +444,17 @@ export class Engine {
         const d = g.car.root.position.distanceTo(this.player.root.position);
         op = THREE.MathUtils.clamp((d - 2) / 10, 0.25, 1);
       }
+      let crowd = 0;
+      for (const [j, other] of pos.entries()) if (j !== i && other.distanceTo(pos[i]) < CROWD_RADIUS) crowd++;
+      if (g !== followed) op = Math.min(op, 1 / (1 + crowd * 0.7));
       // Never let a ghost fill the lens.
       const dc = g.car.root.position.distanceTo(this.camera.position);
       op = Math.min(op, THREE.MathUtils.clamp((dc - 3) / 9, 0, 1));
       g.car.root.visible = op > 0.02;
-      g.car.setOpacity(op);
-      g.tag.material.opacity = racing ? THREE.MathUtils.clamp((g.car.root.position.distanceTo(this.camera.position) - 8) / 20, 0, 1) : 1;
+      g.car.setOpacity(Math.max(op, g.car.root.visible ? 0.12 : 0));
+      const tagOp = racing ? THREE.MathUtils.clamp((dc - 8) / 20, 0, 1) : 1;
+      g.tag.material.opacity = tagged.has(g) ? tagOp * (g === followed ? 1 : Math.max(0.35, op)) : 0;
+      g.tag.visible = g.tag.material.opacity > 0.02;
       this.updateTrails(g.car, [g.trail], op);
     }
 
@@ -491,8 +527,8 @@ export class Engine {
       const fov = 64 + speed * 0.11 + (s.boostTicks > 0 ? 9 : 0);
       cam.fov += (fov - cam.fov) * Math.min(1, dt * 4);
     } else {
-      // Attract: a drone shot behind the leading ghost that slowly swings from side to side.
-      const g = this.ghosts[0];
+      // Attract: a drone shot behind the followed ghost that slowly swings from side to side.
+      const g = this.followed();
       const center = g ? g.car.root.position.clone() : new THREE.Vector3(track.x[0], track.y[0], track.z[0]);
       const h = g ? g.car.root.rotation.y : 0;
       const fwd = new THREE.Vector3(Math.sin(h), 0, Math.cos(h));
@@ -538,7 +574,7 @@ export class Engine {
     }
     const ahead = this.ghosts.filter((g) => g.state.progress > s.progress).length;
     const tier = s.drifting ? DRIFT_TIERS.filter((t) => s.driftTicks >= t).length : 0;
-    const attractGhost = this.ghosts[0];
+    const attractGhost = this.followed();
     this.cb.onHud({
       mode: this.mode,
       tick: s.tick,
@@ -556,7 +592,8 @@ export class Engine {
       wall: s.wallTicks < 3,
       player: racing ? [s.x, s.z] : null,
       ghosts: this.ghosts.map((g) => ({ x: g.state.x, z: g.state.z, self: !!g.data.self, name: g.data.name })),
-      attractName: this.mode === 'attract' && attractGhost ? `#${attractGhost.data.rank} ${attractGhost.data.name} · ${fmt(attractGhost.data.ticks)}` : null,
+      attractName: this.mode === 'attract' && attractGhost ? `${attractGhost.data.rank > 0 ? `#${attractGhost.data.rank} ` : ''}${attractGhost.data.name} · ${fmt(attractGhost.data.ticks)}` : null,
+      followId: this.mode === 'attract' && attractGhost ? attractGhost.data.playerId : null,
     });
   }
 }
@@ -614,4 +651,21 @@ function tickAtProgress(curve: Float32Array, progress: number): number {
     else hi = mid;
   }
   return lo;
+}
+
+/**
+ * Free a ghost's GPU resources when the selection changes. Geometry from the
+ * shared car cache is left alone; materials, the name tag texture and the
+ * trail buffer belong to this ghost only.
+ */
+function disposeGhost(g: GhostRunner): void {
+  g.car.root.traverse((o) => {
+    const m = (o as THREE.Mesh).material;
+    if (Array.isArray(m)) m.forEach((x) => x.dispose());
+    else m?.dispose();
+  });
+  g.tag.material.map?.dispose();
+  g.tag.material.dispose();
+  g.trail.mesh.geometry.dispose();
+  (g.trail.mesh.material as THREE.Material).dispose();
 }

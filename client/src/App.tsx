@@ -9,7 +9,6 @@ import { Hud } from './ui/Hud.tsx';
 import { Logo, Minimap } from './ui/Brand.tsx';
 
 const NAME_RE = /^[A-Za-z0-9 ._-]{2,16}$/;
-const MAX_GHOSTS = 3;
 
 interface Toast {
   id: number;
@@ -37,6 +36,8 @@ export function App() {
   const [served, setServed] = useState<{ region: string; rtt: number; age: number; store: string } | null>(null);
   const [name, setName] = useState(local.name());
   const [selected, setSelected] = useState<string[] | null>(null);
+  // Which selected ghost the title-screen camera follows. Null means the fastest one.
+  const [follow, setFollow] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [finish, setFinish] = useState<FinishResult | null>(null);
   const [verify, setVerify] = useState<Verify>({ state: 'idle' });
@@ -96,6 +97,7 @@ export function App() {
     let cancelled = false;
     setBoard([]);
     setSelected(null);
+    setFollow(null);
     setTrack(eng.setCircuit(def.build(), def.name));
     local.setCircuit(def.id);
     const url = new URL(location.href);
@@ -149,7 +151,7 @@ export function App() {
     const mine = board.find((e) => e.playerId === playerId);
     if ((mine || myBest) && !ids.includes(playerId)) ids.push(playerId);
     if (!ids.includes('pacer') && ids.length < 2) ids.push('pacer');
-    return ids.slice(0, MAX_GHOSTS);
+    return ids;
   }, [selected, board, playerId, myBest]);
 
   const loadGhost = useCallback(
@@ -193,17 +195,17 @@ export function App() {
     [board, loadGhost],
   );
 
-  // Attract mode: replay the top three behind the menu.
-  const attractKey = board
-    .slice(0, 3)
-    .map((e) => `${e.playerId}:${e.ticks}`)
+  // Attract mode: replay the ghosts you picked behind the menu. Changing the
+  // picks restarts the replay from the line; changing who you follow does not.
+  const attractKey = selection
+    .map((id) => `${id}:${board.find((e) => e.playerId === id)?.ticks ?? 'x'}`)
     .join(',');
   useEffect(() => {
     const eng = engine.current;
     if (!eng || !track || board.length === 0) return;
     if (mode !== 'attract' && mode !== 'loading') return;
     let stale = false;
-    void ghostsFor(board.slice(0, 3).map((e) => e.playerId)).then((g) => {
+    void ghostsFor(selection).then((g) => {
       if (stale) return;
       eng.setGhosts(g);
       eng.startAttract();
@@ -294,8 +296,9 @@ export function App() {
 
   const toggle = (id: string) => {
     const cur = selection;
-    const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id].slice(-MAX_GHOSTS);
+    const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
     setSelected(next);
+    if (follow === id && !next.includes(id)) setFollow(null);
   };
 
   const touchBits = useRef(INPUT_UP);
@@ -315,6 +318,16 @@ export function App() {
     document.body.classList.toggle('racing', racing);
     if (racing && document.activeElement instanceof HTMLElement) document.activeElement.blur();
   }, [racing]);
+  // Follow a ghost in the background. Picking one that isn't selected adds it.
+  const followGhost = (id: string) => {
+    if (!selection.includes(id)) setSelected([...selection, id]);
+    setFollow(id);
+  };
+  useEffect(() => {
+    engine.current?.setFollow(follow);
+  }, [follow]);
+  const followingId = hud?.followId ?? null;
+
   const ghostNames = selection.map((id) => (id === playerId ? 'your best' : id === 'pacer' ? 'PACER' : (board.find((e) => e.playerId === id)?.name ?? '?')));
 
   return (
@@ -433,7 +446,7 @@ export function App() {
                 <span className={`hint ${name && !nameOk ? 'err' : ''}`}>{name && !nameOk ? '2-16 letters, digits, spaces, . _ -' : 'Shown on the board and above your ghost.'}</span>
               </label>
               <div className="ghostsel">
-                Racing against <b>{ghostNames.length ? ghostNames.join(', ') : 'nobody'}</b>. Toggle ghosts on the board.
+                Racing against <b>{ghostNames.length === 0 ? 'nobody' : ghostNames.length <= 3 ? ghostNames.join(', ') : `${ghostNames.slice(0, 2).join(', ')} and ${ghostNames.length - 2} more`}</b>. Pick ghosts on the board.
               </div>
               <button className="go" type="submit" disabled={!nameOk}>
                 RACE <kbd>ENTER</kbd>
@@ -461,6 +474,16 @@ export function App() {
                     <span className="t num">{formatTicks(e.ticks)}</span>
                     <button
                       type="button"
+                      className={`eye ${followingId === e.playerId ? 'on' : ''}`}
+                      aria-pressed={followingId === e.playerId}
+                      aria-label={`Follow ${e.name} in the background`}
+                      title="Follow in the background"
+                      onClick={() => followGhost(e.playerId)}
+                    >
+                      ◎
+                    </button>
+                    <button
+                      type="button"
                       className={`chk ${selection.includes(e.playerId) ? 'on' : ''}`}
                       aria-pressed={selection.includes(e.playerId)}
                       aria-label={`Race against ${e.name}`}
@@ -471,13 +494,15 @@ export function App() {
                   </li>
                 ))}
               </ol>
-              <div className="board-foot">Times come from the server's replay of each run's inputs. Up to {MAX_GHOSTS} ghosts per race.</div>
+              <div className="board-foot">
+                Times come from the server's replay of each run's inputs. <b>◆</b> races a ghost, <b>◎</b> follows it behind this menu. Pick as many as you like.
+              </div>
             </div>
           </aside>
 
           {hud?.attractName && (
             <div className="replaying">
-              <i>●</i> replaying {hud.attractName}
+              <i>●</i> following {hud.attractName}
             </div>
           )}
 
