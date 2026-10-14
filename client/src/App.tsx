@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { decodeInputs } from '../../shared/codec.ts';
 import { INPUT_DOWN, INPUT_DRIFT, INPUT_LEFT, INPUT_RIGHT, INPUT_UP, formatTicks } from '../../shared/sim.ts';
 import { CIRCUITS, DEFAULT_CIRCUIT, circuitById } from '../../shared/circuits.ts';
@@ -308,6 +308,13 @@ export function App() {
 
   const showTitle = mode === 'attract' || (mode === 'loading' && circuit !== null);
   const racing = mode === 'race' || mode === 'countdown' || mode === 'paused';
+
+  // No text selection or callouts during a race, and no field left holding keyboard focus
+  // (Safari's press-and-hold accent menu opens on a focused field).
+  useEffect(() => {
+    document.body.classList.toggle('racing', racing);
+    if (racing && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  }, [racing]);
   const ghostNames = selection.map((id) => (id === playerId ? 'your best' : id === 'pacer' ? 'PACER' : (board.find((e) => e.playerId === id)?.name ?? '?')));
 
   return (
@@ -556,26 +563,52 @@ export function App() {
       </div>
 
       {isTouch && racing && (
-        <div className="touch">
+        // Holding a button must never select text or open Safari's callout menu.
+        <div className="touch" onContextMenu={(e) => e.preventDefault()}>
           <div className="grp">
-            <button onPointerDown={() => press(INPUT_LEFT, true)} onPointerUp={() => press(INPUT_LEFT, false)} onPointerLeave={() => press(INPUT_LEFT, false)} aria-label="Steer left">
+            <TouchButton bit={INPUT_LEFT} press={press} label="Steer left">
               ◀
-            </button>
-            <button onPointerDown={() => press(INPUT_RIGHT, true)} onPointerUp={() => press(INPUT_RIGHT, false)} onPointerLeave={() => press(INPUT_RIGHT, false)} aria-label="Steer right">
+            </TouchButton>
+            <TouchButton bit={INPUT_RIGHT} press={press} label="Steer right">
               ▶
-            </button>
+            </TouchButton>
           </div>
           <div className="grp">
-            <button onPointerDown={() => press(INPUT_DOWN, true)} onPointerUp={() => press(INPUT_DOWN, false)} onPointerLeave={() => press(INPUT_DOWN, false)}>
+            <TouchButton bit={INPUT_DOWN} press={press} label="Brake">
               BRAKE
-            </button>
-            <button onPointerDown={() => press(INPUT_DRIFT, true)} onPointerUp={() => press(INPUT_DRIFT, false)} onPointerLeave={() => press(INPUT_DRIFT, false)}>
+            </TouchButton>
+            <TouchButton bit={INPUT_DRIFT} press={press} label="Drift">
               DRIFT
-            </button>
+            </TouchButton>
           </div>
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * One on-screen control. Pointer capture keeps the press alive when the thumb
+ * slides a little, and cancel/lost-capture release it so a steer never sticks.
+ */
+function TouchButton({ bit, press, label, children }: { bit: number; press: (bit: number, down: boolean) => void; label: string; children: ReactNode }) {
+  const release = () => press(bit, false);
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        press(bit, true);
+      }}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onLostPointerCapture={release}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      {children}
+    </button>
   );
 }
 
