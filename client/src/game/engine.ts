@@ -12,7 +12,7 @@ import { LAPS, type Track } from '../../../shared/track.ts';
 import { Sound } from './audio.ts';
 import { buildCar, type Car } from './car.ts';
 import { Sparks, Trail, buildPost, type Post } from './effects.ts';
-import { Controls } from './input.ts';
+import { Controls, describePad, firstPad } from './input.ts';
 import { COLORS } from './palette.ts';
 import { nameTag } from './textures.ts';
 import { buildSky, buildTrack, surfaceAt, type World } from './world.ts';
@@ -48,6 +48,8 @@ export interface HudState {
   attractName: string | null;
   /** Player id of the ghost the title camera is following. */
   followId: string | null;
+  /** First connected controller and the driving bits it is sending right now. */
+  pad: { name: string; standard: boolean; bits: number } | null;
 }
 
 export interface FinishResult {
@@ -181,7 +183,32 @@ export class Engine {
 
   private setMode(m: Mode): void {
     this.mode = m;
+    this.modeSince = performance.now();
     this.cb.onModeChange(m);
+  }
+
+  /** When the mode last changed, so a button held across a change does not act twice. */
+  private modeSince = 0;
+
+  /** Controller buttons for the menus, sent as the same keys the keyboard uses. */
+  private padMenu(now: number): void {
+    const a = this.controls.menu();
+    if (!a.confirm && !a.back && !a.pause && !a.left && !a.right) return;
+    // A fire button still held from the finish line should not restart the race straight away.
+    if (now - this.modeSince < 700) return;
+    const key = (code: string) => window.dispatchEvent(new KeyboardEvent('keydown', { code }));
+    if (this.mode === 'attract') {
+      if (a.confirm || a.pause) key('Enter');
+      else if (a.left) key('BracketLeft');
+      else if (a.right) key('BracketRight');
+    } else if (this.mode === 'race' || this.mode === 'countdown') {
+      if (a.pause) key('Escape');
+    } else if (this.mode === 'paused') {
+      if (a.pause || a.confirm) key('Escape');
+    } else if (this.mode === 'finished') {
+      if (a.confirm) key('KeyR');
+      else if (a.back || a.pause) key('Escape');
+    }
   }
 
   private readonly resize = () => {
@@ -311,6 +338,7 @@ export class Engine {
     this.last = now;
     this.time += frameDt;
     this.frame++;
+    this.padMenu(now);
     if (this.track && this.state && this.prev) this.tick(frameDt);
     this.sky.update(this.time);
     this.world?.update(this.time);
@@ -594,6 +622,10 @@ export class Engine {
       ghosts: this.ghosts.map((g) => ({ x: g.state.x, z: g.state.z, self: !!g.data.self, name: g.data.name })),
       attractName: this.mode === 'attract' && attractGhost ? `${attractGhost.data.rank > 0 ? `#${attractGhost.data.rank} ` : ''}${attractGhost.data.name} · ${fmt(attractGhost.data.ticks)}` : null,
       followId: this.mode === 'attract' && attractGhost ? attractGhost.data.playerId : null,
+      pad: (() => {
+        const p = firstPad();
+        return p ? { ...describePad(p), bits: this.controls.padBits(p) } : null;
+      })(),
     });
   }
 }

@@ -608,6 +608,32 @@ kbd {
   background: rgba(0, 0, 0, 0.3);
 }
 
+/* Controller legend: a control lights up while it is held. */
+.pad-legend kbd {
+  transition: background 80ms linear, color 80ms linear, border-color 80ms linear;
+}
+
+.pad-legend kbd.on {
+  background: var(--ghost);
+  border-color: var(--ghost);
+  color: var(--ink);
+}
+
+.pad-name {
+  max-width: 22ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ghost);
+  letter-spacing: 0.06em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pad-legend kbd {
+    transition: none;
+  }
+}
+
 .served {
   display: flex;
   align-items: center;

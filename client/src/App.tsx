@@ -10,6 +10,61 @@ import { Logo, Minimap } from './ui/Brand.tsx';
 
 const NAME_RE = /^[A-Za-z0-9 ._-]{2,16}$/;
 
+/** Controller legend: each control lights up while the controller is sending it. */
+function PadLegend({ pad }: { pad: NonNullable<HudState['pad']> }) {
+  const on = (bit: number) => (pad.bits & bit ? 'on' : undefined);
+  const steer = on(INPUT_LEFT | INPUT_RIGHT);
+  return (
+    <div className="keys pad-legend" aria-live="off">
+      <span className="pad-name" title={pad.name}>
+        {pad.name}
+      </span>
+      {pad.standard ? (
+        <>
+          <span>
+            <kbd className={steer}>STICK</kbd>
+            <kbd className={steer}>D-PAD</kbd> steer
+          </span>
+          <span>
+            <kbd className={on(INPUT_UP)}>RT</kbd>
+            <kbd className={on(INPUT_UP)}>A</kbd> throttle
+          </span>
+          <span>
+            <kbd className={on(INPUT_DOWN)}>LT</kbd>
+            <kbd className={on(INPUT_DOWN)}>B</kbd> brake
+          </span>
+          <span>
+            <kbd className={on(INPUT_DRIFT)}>RB</kbd>
+            <kbd className={on(INPUT_DRIFT)}>X</kbd> drift
+          </span>
+          <span>
+            <kbd>START</kbd> pause
+          </span>
+        </>
+      ) : (
+        <>
+          <span>
+            <kbd className={steer}>◀ ▶</kbd> steer
+          </span>
+          <span>
+            <kbd className={on(INPUT_UP)}>▲</kbd>
+            <kbd className={on(INPUT_UP)}>FIRE 1</kbd> throttle
+          </span>
+          <span>
+            <kbd className={on(INPUT_DOWN)}>▼</kbd> brake
+          </span>
+          <span>
+            <kbd className={on(INPUT_DRIFT)}>FIRE 2</kbd> drift
+          </span>
+          <span>
+            <kbd>BUTTON 4</kbd> pause
+          </span>
+        </>
+      )}
+    </div>
+  );
+}
+
 interface Toast {
   id: number;
   run: LiveRun;
@@ -507,6 +562,9 @@ export function App() {
           )}
 
           <footer className="bottom">
+            {hud?.pad ? (
+              <PadLegend pad={hud.pad} />
+            ) : (
             <div className="keys">
               <span>
                 <kbd>W</kbd>
@@ -530,6 +588,7 @@ export function App() {
                 <kbd>M</kbd> {muted ? 'unmute' : 'mute'}
               </span>
             </div>
+            )}
             {served && (
               <div className="served panel">
                 <span className="label">Served by</span>
