@@ -10,6 +10,7 @@ In this walkthrough, you build the same setup: a TypeScript game whose server re
 
 By the end, you'll know how to:
 
+- serve a Vite build and its API from one deployment
 - run an existing Node.js HTTP server on Lambda Web Functions without a handler or adapter
 - keep CPU work from slowing down other requests that share an execution environment
 - stream live updates to many viewers over Server-Sent Events with one database poller
@@ -33,8 +34,11 @@ The following image shows the title screen on Lambda-Ring. The badge in the lowe
 
 With [AWS Lambda Web Functions](https://aws.amazon.com/lambda/lambda-web-functions/), you deploy a regular Node.js HTTP server. Lambda tells the server where to listen through the `AWS_LAMBDA_HTTP_ENDPOINT` environment variable, and one execution environment handles many requests at the same time. You pay for active CPU, for memory while the environment exists, and for requests. The [launch post](https://aws.amazon.com/blogs/aws/announcing-aws-lambda-web-functions-for-fast-consistent-web-app-performance-anywhere/) has the full picture.
 
-Four properties made it the right home for this game:
+If you've run server-side rendering on Lambda before, you put an adapter such as the [AWS Lambda Web Adapter](https://github.com/awslabs/aws-lambda-web-adapter) between your framework and the function handler. A Web Function runs the framework's own production server instead. AWS names Express, Hono, Fastify, Next.js and React Router as examples. I've only tested Hono, so check your framework's start command before you plan around it.
 
+Five properties made it the right home for this game:
+
+- **One deployment holds the whole app.** The function serves the built Vite client and the API from the same package, so there's no separate bucket or content delivery network (CDN) to set up for a small app.
 - **The same server runs locally and on Lambda.** There's no handler function and no adapter. I test with `node dist/index.js` and ship the same file.
 - **Live leaderboards are cheap to hold open.** Browsers keep a Server-Sent Events (SSE) stream open that sits idle most of the time, and idle connections use almost no CPU.
 - **Verification is a short CPU burst.** Replaying a three-lap run takes a few milliseconds, and the environment stays warm for the next one.
@@ -46,7 +50,34 @@ Four properties made it the right home for this game:
 
 The browser talks to one global endpoint. Latency-based routing sends each request to Europe (Ireland), US East (N. Virginia) or Asia Pacific (Tokyo). In each Region, the web function serves the game files from its own deployment package and replays submitted runs. It reads and writes the local replica of a DynamoDB global table called `ghostline-runs`.
 
-I skipped Amazon CloudFront on purpose. The client is 205 KB after Brotli compression, and the function serves it from memory, with long-lived cache headers on the hashed asset files. For a game with large textures, I'd put CloudFront in front of the static files and leave only `/api/*` to the function.
+I skipped Amazon CloudFront on purpose. The client is 205 KB after Brotli compression, so the function serves it from its own deployment package. `npm run package` puts the Vite build in a `client/` folder next to `index.js` in `function.zip`. This is the route in `server/static.ts` that serves it:
+
+```ts
+app.get('*', async (c, next) => {
+  const url = c.req.path;
+  if (url.startsWith('/api/')) return next();
+  const path = known.has(url) ? url : '/index.html'; // SPA fallback
+  if (!known.has(path)) return next();
+  const asset = await load(path);
+  const useBr = asset.br !== null && (c.req.header('accept-encoding') ?? '').includes('br');
+  const headers: Record<string, string> = {
+    'content-type': asset.type,
+    'cache-control': asset.immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=0, must-revalidate',
+    vary: 'accept-encoding',
+    'x-content-type-options': 'nosniff',
+  };
+  // (The repo also sets a Content-Security-Policy on index.html.)
+  if (useBr) headers['content-encoding'] = 'br';
+  return c.body(new Uint8Array(useBr ? (asset.br as Buffer) : asset.body), 200, headers);
+});
+```
+
+1. Requests under `/api/` fall through to the API routes. Any other path that isn't a file gets `index.html`, so a client-side route still loads when you refresh the page.
+2. Vite writes hashed file names under `/assets/`, so those files get a one-year `immutable` cache. `index.html` revalidates on every load, so players pick up a new revision on their next visit.
+3. The build script writes a Brotli copy of every client file, and `load()` reads each file once per execution environment and keeps it in memory. Later requests in that environment don't touch the disk.
+4. In development, the Vite dev server proxies `/api` to the local Node.js server. The client calls relative URLs everywhere, with no API base URL to configure per environment and no cross-origin requests.
+
+For a game with large textures, I'd put CloudFront in front of the static files and leave only `/api/*` to the function. With origin access control (OAC) on the Web Function endpoint, only your distribution can call it.
 
 ## Prerequisites
 
@@ -279,9 +310,12 @@ I used this for the physics change. The first version snapped the steering to fu
 ## Trade-offs I'd flag before you copy this
 
 - **The endpoint has no auth and no rate limit.** Anyone can post a run under any driver tag. The time still has to come from a valid replay, but I'd set a rate limit on the endpoint before sharing the link widely.
-- **The function scales to zero.** After an idle period, the first requests took 145 to 185 ms instead of about 40 ms.
+- **The function scales to zero.** After an idle period, the first requests took 145 to 185 ms instead of about 40 ms. One request that landed on a brand-new environment took 0.7 seconds.
+- **There are no WebSockets.** Lambda removes the `Upgrade` header, so libraries that need a WebSocket connection won't work. Realtime features need SSE for the server-to-browser direction and plain requests for the other.
+- **It runs in Regions, not at the edge.** A multi-Region endpoint picks the closest of the Regions you deploy to, out of the five where Web Functions launched. Europe (Frankfurt) isn't one of them. Forcing a request from Germany to Tokyo took about 0.8 seconds round trip, so the routing matters. A custom domain or AWS WAF needs CloudFront in front of the endpoint.
+- **Native packages must be built for Linux on Arm64.** If you bundle on a Mac, a package with a native binary, such as `sharp` (which `next/image` uses), can ship the macOS build and fail when the function loads it. I hit this with a PDF library on another project. Build or load-check the package in the Lambda Node.js 24 Arm64 container image.
+- **Execution environments aren't sticky, and there can be many of them.** Anything you keep in memory, such as a cache or a session, exists separately in each environment. The circuit cache in this game is fine that way because every environment computes the same value. Shared state belongs in a store like DynamoDB. If you self-host Next.js, its incremental static regeneration (ISR) cache needs a shared [`cacheHandler`](https://nextjs.org/docs/app/api-reference/next-config-js/incrementalCacheHandlerPath) for the same reason.
 - **Don't canary a physics change.** Requests aren't pinned to a revision, so during a 90/10 split a page loaded from one revision can submit its run to the other. I promote physics changes in one step.
-- **Distance still matters.** Forcing a request from Germany to Tokyo took about 0.8 seconds round trip, which is why the latency routing is worth having.
 - **Teardown takes a few minutes.** Removing DynamoDB replicas isn't instant, and the table can't be deleted while a replica removal is still running. My first teardown script waited a fixed 60 seconds and silently left the table behind. The current version waits for each replica.
 
 ## Cleaning up
