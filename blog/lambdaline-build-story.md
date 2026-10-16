@@ -1,6 +1,6 @@
-# How I built a ghost racing game on AWS Lambda Web Functions
+# I built a racing game on Lambda Web Functions where you race yourself and others
 
-When AWS announced [AWS Lambda Web Functions](https://aws.amazon.com/blogs/aws/announcing-aws-lambda-web-functions-for-fast-consistent-web-app-performance-anywhere/), I wanted to see how far one function could go, so I built a racing game on it. LambdaLine is a hover-car time trial in the browser. You race against ghosts, which are other players' best runs, on three circuits. One circuit traces the AWS Lambda λ and another follows the Amazon S3 bucket icon. [Play it](https://wbbn17qdbf81f1zj.lambda-web.global.on.aws) before you read on. A run takes under a minute and a half.
+When AWS announced [AWS Lambda Web Functions](https://aws.amazon.com/blogs/aws/announcing-aws-lambda-web-functions-for-fast-consistent-web-app-performance-anywhere/), I wanted to see how far one function could go, so I built a racing game on it. LambdaLine is a hover-car time trial in the browser. You race your own best run and other players' best runs, which the game replays as see-through cars next to yours. Racing games call these cars ghosts. There are three circuits. One traces the AWS Lambda λ and another follows the Amazon S3 bucket icon. [Play it](https://wbbn17qdbf81f1zj.lambda-web.global.on.aws) before you read on. A run takes under a minute and a half.
 
 {{HERO_GIF: 8 to 10 second clip of a race start with many ghosts selected, showing the cars fanning out of the grid. Alt text: "A LambdaLine race with translucent ghost cars spreading out from the start grid."}}
 
