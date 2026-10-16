@@ -1,12 +1,14 @@
 # I built a racing game on Lambda Web Functions where you race yourself and others
 
-When AWS announced [AWS Lambda Web Functions](https://aws.amazon.com/blogs/aws/announcing-aws-lambda-web-functions-for-fast-consistent-web-app-performance-anywhere/), I wanted to see how far one function could go, so I built a racing game on it. LambdaLine is a hover-car time trial in the browser. You race your own best run and other players' best runs, which the game replays as see-through cars next to yours. Racing games call these cars ghosts. There are three circuits. One traces the AWS Lambda λ and another follows the Amazon S3 bucket icon. [Play it](https://wbbn17qdbf81f1zj.lambda-web.global.on.aws) before you read on. A run takes under a minute and a half.
+When AWS announced [AWS Lambda Web Functions](https://aws.amazon.com/blogs/aws/announcing-aws-lambda-web-functions-for-fast-consistent-web-app-performance-anywhere/), I wanted to see how far one function could go, so I decided to bring my long lasting idea of building a game with three.js together with that.
+
+LambdaLine is a hover-car time trial in the browser. You race your own best run and other players' best runs, which the game replays as see-through cars next to yours. Racing games call these cars ghosts. There are three circuits. One traces the AWS Lambda λ and another follows the Amazon S3 bucket icon. [Play it](https://wbbn17qdbf81f1zj.lambda-web.global.on.aws) before you read on. A run takes under a minute and a half.
 
 {{HERO_GIF: 8 to 10 second clip of a race start with many ghosts selected, showing the cars fanning out of the grid. Alt text: "A LambdaLine race with translucent ghost cars spreading out from the start grid."}}
 
 The whole backend is one function. It serves the game client, stores every driver's best run, streams the live leaderboard to everyone on the title screen, and turns each finished run into a ghost that anyone on the board can race. One URL serves it from Europe (Ireland), US East (N. Virginia) and Asia Pacific (Tokyo). Inside the function is the same Hono server I run on my laptop with `node`, and the only Lambda-specific part is the address it listens on.
 
-The trick that makes ghosts cheap is that a run is a recording of key presses. The browser records one byte per tick (a tick is 1/60 of a second), compresses it, and sends it to the server. The best run on Pankow right now is 333 bytes. Your browser downloads that recording and drives it with the same physics code to put the ghost on the track next to you.
+The trick that makes ghosts cheap is that a run is a recording of key presses. The browser records one byte per tick (a tick is 1/60 of a second), compresses it, and sends it to the server. My best run on Pankow, 1:03.917, is 478 bytes. Your browser downloads that recording and drives it with the same physics code to put the ghost on the track next to you.
 
 This post walks through how I built all of it, from the track generator to the three-Region deploy. It's a 300-level post. You should be comfortable with TypeScript, Node.js and the AWS Command Line Interface (AWS CLI). By the end, you'll know how to:
 
@@ -26,7 +28,7 @@ LambdaLine has three circuits, and each one has its own permanent leaderboard.
 - **Lambda-Ring** runs around the outline of the AWS Lambda λ, so it has a hooked top, one long diagonal and a hairpin at every tip.
 - **S3 Bucket Speedway** follows the outline of the Amazon Simple Storage Service (Amazon S3) bucket icon and is mostly long straights.
 
-On the title screen, the leaderboard for the selected circuit plays in the background. You can pick any of its drivers as ghosts, choose which one the camera follows, and then race all of them at once. Each driver keeps one ghost per circuit, their best run, and a faster run replaces it.
+On the title screen, the leaderboard for the selected circuit plays in the background. You can pick any of its drivers as ghosts, choose which one the camera follows, and then race all of them at once. Each driver tag keeps one ghost per circuit, its best run. A faster run under the same tag replaces it, and a new tag gets its own place on the board.
 
 Apart from the IBM Plex Mono font, the game ships no textures, 3D models or sound files. The sky and the ghost cars are GLSL shaders, the hover cars are extruded shapes built in code, the signs are drawn on a canvas at load time, and the engine sound is synthesized with the Web Audio API. The whole client is 205 KB after Brotli compression. You can drive with a keyboard, touch controls, a gamepad, or an arcade stick like the Speedlink Competition Pro I plugged in near the end of the project.
 
@@ -118,11 +120,11 @@ export const INPUT_MASK = 31;
 
 Trigonometry needs care. The ECMAScript specification lets each engine choose its own precision for `Math.sin`, `Math.cos` and `Math.atan2`, so the same recording could drift a few millimeters apart in two engines and finish a tick later. `shared/dmath.ts` rebuilds them from Taylor series that use only basic arithmetic and `Math.sqrt`, which IEEE 754 defines exactly. The Pacer, the autopilot that sets a reference time on every circuit, finishes in the same tick count on my Mac and in the Lambda Node.js 24 Arm64 image. I haven't run a controlled test in Firefox or Safari yet.
 
-Most of a run is the same key held for many ticks, so `shared/codec.ts` stores the log as run-length encoded pairs of value and count. The best run on Pankow is 3,515 ticks in 333 bytes. The longest log in the game, the Pacer on Lambda-Ring, is about 6 KB.
+Most of a run is the same key held for many ticks, so `shared/codec.ts` stores the log as run-length encoded pairs of value and count. My best run on Pankow is 3,835 ticks in 478 bytes. The longest log in the game, the Pacer on Lambda-Ring, is about 6 KB.
 
 ## Step 3: Turn a recording into a ghost
 
-A ghost is a second car driven by a recording instead of a keyboard. When you pick a driver, the browser fetches their log from `GET /api/ghost/:circuit/:playerId`, and the engine in `client/src/game/engine.ts` sets up a car for it:
+A ghost is a second car driven by a recording instead of a keyboard. When you pick a driver, the browser fetches their log from `GET /api/ghost/:circuit/:entry`, where the entry id is your browser's player id plus your driver tag, and the engine in `client/src/game/engine.ts` sets up a car for it:
 
 ```ts
 list.forEach((data, i) => {
@@ -146,19 +148,19 @@ That one-time drive takes a few milliseconds per ghost, so you can select the wh
 The ghost route is cacheable for 30 seconds, because a driver's ghost only changes when they set a faster time:
 
 ```ts
-app.get('/api/ghost/:circuit/:playerId', async (c) => {
-  const { circuit: id, playerId } = c.req.param();
+app.get('/api/ghost/:circuit/:entry', async (c) => {
+  const { circuit: id, entry } = c.req.param();
   if (!known(id)) return c.json({ error: 'unknown circuit' }, 400);
-  if (playerId === PACER_ID) {
+  if (entry === PACER_ID) {
     const p = circuit(id).pacer;
-    return c.json({ playerId, name: 'PACER', ticks: p.ticks, lapTicks: p.lapTicks, inputs: p.inputs, region: 'sim' });
+    return c.json({ id: entry, playerId: PACER_ID, name: 'PACER', ticks: p.ticks, lapTicks: p.lapTicks, inputs: p.inputs, region: 'sim' });
   }
-  if (!ID_RE.test(playerId)) return c.json({ error: 'bad player id' }, 400);
-  const run = await store.getRun(board(id), playerId);
+  if (!ENTRY_RE.test(entry)) return c.json({ error: 'bad entry id' }, 400);
+  const run = await store.getRun(board(id), entry);
   if (!run) return c.json({ error: 'no ghost' }, 404);
   // Ghosts never change for a given best time, so browsers can cache them briefly.
   c.header('cache-control', 'public, max-age=30');
-  return c.json({ playerId, name: run.name, ticks: run.ticks, lapTicks: run.lapTicks, inputs: run.inputs, region: run.region });
+  return c.json({ id: entry, playerId: run.playerId, name: run.name, ticks: run.ticks, lapTicks: run.lapTicks, inputs: run.inputs, region: run.region });
 });
 ```
 
@@ -261,8 +263,13 @@ if (!result.finished) {
   return c.json({ verified: false, reason: 'the replay did not cross the finish line', replayedTicks: result.ticks, replayMs, region }, 422);
 }
 
+// Each driver tag gets its own entry. Entries stored before that are keyed
+// by the bare player id; a run under the same tag keeps updating those.
+const older = await store.getRun(board(id), playerId);
+const entry = older && nameKey(older.name) === nameKey(name) ? playerId : entryId(playerId, name);
 const stored = await store.putIfFaster({
   circuit: board(id),
+  id: entry,
   playerId,
   name,
   ticks: result.ticks,
@@ -276,8 +283,9 @@ const stored = await store.putIfFaster({
 1. A run recorded with different physics would drive a different line, so the server refuses it with a `409` before doing anything else. Step 8 shows when that happens.
 2. `circuit(id)` builds the track and the Pacer run once per execution environment and keeps them in a `Map`. Every later request in that environment reuses them.
 3. The stored log is the ghost. Saving a run and publishing its ghost are the same write.
-4. `putIfFaster` is a conditional write: `attribute_not_exists(sk) OR ticks > :t`. DynamoDB keeps only your best run, even when two of your requests race each other.
+4. `putIfFaster` is a conditional write: `attribute_not_exists(sk) OR ticks > :t`. The sort key is the entry id, so DynamoDB keeps one best run per driver tag, even when two requests for the same tag race each other.
 5. The `server-timing` header lets the finish card show how long the drive took on Lambda.
+6. Entries saved before each tag got its own entry are keyed by the bare player id, so the server looks for one of those first and keeps updating it under its tag.
 
 Driving the recording on the server also means the board can't be faked. A browser can only submit key presses, and a made-up time has no recording that produces it. The repository has a script that tries anyway, with 50 seconds of full throttle and no steering:
 
@@ -388,8 +396,8 @@ I deployed version 2 to the `dev` endpoint and raced it there for about a day wh
 
 ## Trade-offs I'd flag before you copy this
 
-- **The board shows the top 10.** Every driver's best run is stored, but the game only offers the top 10 per circuit, plus your own, as ghosts.
-- **The endpoint has no auth and no rate limit.** Anyone can post a run under any driver tag. The time still has to come from a recording that drives it, but I'd add a rate limit before sharing the link widely.
+- **The board shows the top 10.** Every driver tag's best run is stored, but the game only offers the top 10 per circuit, plus your own, as ghosts.
+- **The endpoint has no auth and no rate limit.** Anyone can post a run under any driver tag. The time still has to come from a recording that drives it, but I'd add a rate limit before sharing the link widely. One browser can post under many tags, so it could fill the top 10 on its own.
 - **The function scales to zero.** After an idle period, the first requests took 145 to 185 ms instead of about 40 ms. One request that landed on a brand-new environment took 0.7 seconds.
 - **There are no WebSockets.** Lambda removes the `Upgrade` header, so libraries that need a WebSocket connection won't work. Realtime features need SSE for the server-to-browser direction and plain requests for the other.
 - **It runs in Regions, not at the edge.** A multi-Region endpoint picks the closest of the Regions you deploy to, out of the five where Web Functions launched. Forcing a request from Germany to Tokyo took about 0.8 seconds round trip, so the routing matters. A custom domain or AWS WAF needs CloudFront in front of the endpoint.
