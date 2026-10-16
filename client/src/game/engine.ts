@@ -13,7 +13,7 @@ import { Sound } from './audio.ts';
 import { buildCar, type Car } from './car.ts';
 import { Sparks, Trail, buildPost, type Post } from './effects.ts';
 import { Controls, describePad, firstPad } from './input.ts';
-import { COLORS } from './palette.ts';
+import { COLORS, cssHex, ghostColors } from './palette.ts';
 import { nameTag } from './textures.ts';
 import { buildSky, buildTrack, surfaceAt, type World } from './world.ts';
 
@@ -45,7 +45,7 @@ export interface HudState {
   countdown: number;
   wall: boolean;
   player: [number, number] | null;
-  ghosts: Array<{ x: number; z: number; self: boolean; name: string }>;
+  ghosts: Array<{ x: number; z: number; self: boolean; name: string; color: string }>;
   attractName: string | null;
   /** Player id of the ghost the title camera is following. */
   followId: string | null;
@@ -68,6 +68,8 @@ export interface EngineCallbacks {
 
 interface GhostRunner {
   data: GhostData;
+  /** 0xRRGGBB, picked per ghost by ghostColors(). */
+  color: number;
   car: Car;
   tag: THREE.Sprite;
   trail: Trail;
@@ -266,15 +268,16 @@ export class Engine {
     this.ghosts = [];
     const track = this.track;
     if (!track) return;
+    const colors = ghostColors(list);
     list.forEach((data, i) => {
-      const color = data.self ? 0xc8a6ff : i === 0 ? COLORS.ghost : COLORS.ghostDeep;
+      const color = colors[i];
       const car = buildCar('ghost', color);
-      const tag = nameTag(data.self ? `YOU · ${data.name}` : `#${data.rank} ${data.name}`, fmt(data.ticks), data.self ? '#c8a6ff' : '#7df9ff');
+      const tag = nameTag(data.self ? `YOU · ${data.name}` : `#${data.rank} ${data.name}`, fmt(data.ticks), cssHex(color));
       const trail = new Trail(26, 0.09, color, 0.5);
       this.scene.add(car.root, tag, trail.mesh);
       const progress = progressCurve(track, data.inputs);
       const state = initialState(track);
-      this.ghosts.push({ data, car, tag, trail, state, prev: cloneState(state), progress });
+      this.ghosts.push({ data, color, car, tag, trail, state, prev: cloneState(state), progress });
     });
   }
 
@@ -620,7 +623,7 @@ export class Engine {
       countdown: Math.max(0, Math.ceil(this.countdownLeft)),
       wall: s.wallTicks < 3,
       player: racing ? [s.x, s.z] : null,
-      ghosts: this.ghosts.map((g) => ({ x: g.state.x, z: g.state.z, self: !!g.data.self, name: g.data.name })),
+      ghosts: this.ghosts.map((g) => ({ x: g.state.x, z: g.state.z, self: !!g.data.self, name: g.data.name, color: cssHex(g.color) })),
       attractName: this.mode === 'attract' && attractGhost ? `${attractGhost.data.rank > 0 ? `#${attractGhost.data.rank} ` : ''}${attractGhost.data.name} · ${fmt(attractGhost.data.ticks)}` : null,
       followId: this.mode === 'attract' && attractGhost ? attractGhost.data.id : null,
       pad: (() => {

@@ -22,7 +22,7 @@ export function Logo({ size = 46 }: { size?: number }) {
 interface MinimapProps {
   track: Track;
   player?: [number, number] | null;
-  ghosts?: Array<{ x: number; z: number; self: boolean }>;
+  ghosts?: Array<{ x: number; z: number; self: boolean; color?: string }>;
   animated?: boolean;
 }
 
@@ -70,7 +70,7 @@ export function Minimap({ track, player, ghosts = [], animated }: MinimapProps) 
       <rect x={view.start[0] - 2.5} y={view.start[1] - 2.5} width="5" height="5" fill="#ff6a2b" transform={`rotate(45 ${view.start[0]} ${view.start[1]})`} />
       {ghosts.map((g, i) => {
         const [x, y] = view.map(g.x, g.z);
-        return <circle key={i} cx={x} cy={y} r="2.6" fill={g.self ? '#c8a6ff' : '#7df9ff'} opacity="0.9" />;
+        return <circle key={i} cx={x} cy={y} r="2.6" fill={g.color ?? (g.self ? '#c8a6ff' : '#7df9ff')} opacity="0.9" />;
       })}
       {player && (
         <circle cx={view.map(player[0], player[1])[0]} cy={view.map(player[0], player[1])[1]} r="3.6" fill="#ff6a2b" stroke="#fff" strokeWidth="0.8" />
