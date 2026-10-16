@@ -48,6 +48,19 @@ test('a slower run never replaces a personal best', async () => {
   assert.equal(ghost.ticks, replay(track, fast).ticks);
 });
 
+test('a slower run with a new tag keeps the best time but updates the name', async () => {
+  const { app } = setup();
+  await post(app, { circuit: CIRCUIT, playerId: ID_A, name: 'Salih', inputs: encodeInputs(fast) });
+  const r = await post(app, { circuit: CIRCUIT, playerId: ID_A, name: 'King', inputs: encodeInputs(slow) });
+  assert.equal(r.json.personalBest, false);
+  const board = (await (await app.request(`/api/leaderboard?circuit=${CIRCUIT}`)).json()) as { entries: Array<{ playerId: string; name: string; ticks: number }> };
+  const mine = board.entries.find((e) => e.playerId === ID_A)!;
+  assert.equal(mine.name, 'King');
+  assert.equal(mine.ticks, replay(track, fast).ticks);
+  const ghost = (await (await app.request(`/api/ghost/${CIRCUIT}/${ID_A}`)).json()) as { name: string };
+  assert.equal(ghost.name, 'King');
+});
+
 test('unfinished, malformed and unknown-circuit runs are rejected', async () => {
   const { app } = setup();
   const dnf = await post(app, { circuit: CIRCUIT, playerId: ID_B, name: 'Bot', inputs: encodeInputs(new Uint8Array(600).fill(INPUT_UP)) });

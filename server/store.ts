@@ -23,6 +23,8 @@ export interface RunStore {
   readonly kind: string;
   /** Write the run only if it beats the player's stored best. Returns true if written. */
   putIfFaster(run: StoredRun): Promise<boolean>;
+  /** Change the driver tag on a stored best run. Returns true if the name changed. */
+  rename(circuit: string, playerId: string, name: string): Promise<boolean>;
   getRun(circuit: string, playerId: string): Promise<StoredRun | null>;
   top(circuit: string, limit: number): Promise<LeaderboardEntry[]>;
   /** 1-based rank a run of `ticks` would hold. */
@@ -39,6 +41,13 @@ export class MemoryStore implements RunStore {
     const current = this.runs.get(key);
     if (current && current.ticks <= run.ticks) return false;
     this.runs.set(key, run);
+    return true;
+  }
+
+  async rename(circuit: string, playerId: string, name: string): Promise<boolean> {
+    const current = this.runs.get(`${circuit}|${playerId}`);
+    if (!current || current.name === name) return false;
+    current.name = name;
     return true;
   }
 

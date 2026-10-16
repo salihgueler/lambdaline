@@ -184,6 +184,8 @@ export function createApp(opts: AppOptions) {
     const pacerTicks = circuit(id).pacer.ticks;
     const displayRank = rank + (pacerTicks < result.ticks ? 1 : 0);
     if (stored) hub.publishRun(board(id), { playerId, name, ticks: result.ticks, rank: displayRank, region });
+    // A slower run keeps the old best, but the board should still show the driver's current tag.
+    else if (await store.rename(board(id), playerId, name)) hub.refresh(board(id));
     return c.json({
       verified: true,
       ticks: result.ticks,

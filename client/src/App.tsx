@@ -213,7 +213,7 @@ export function App() {
     async (id: string, rank: number): Promise<GhostData | null> => {
       if (!circuit) return null;
       const entry = board.find((e) => e.playerId === id);
-      const key = `${circuit.id}|${id}|${entry?.ticks ?? 'x'}`;
+      const key = `${circuit.id}|${id}|${entry?.ticks ?? 'x'}|${entry?.name ?? ''}`;
       const hit = ghostCache.current.get(key);
       if (hit) return { ...hit, rank };
       try {
@@ -221,7 +221,8 @@ export function App() {
           const b = local.best(circuit.id);
           if (b && (!entry || b.ticks <= entry.ticks)) {
             const inputs = decodeInputs(b.inputs);
-            if (inputs) return { playerId: id, name: name || 'YOU', ticks: b.ticks, rank, inputs, self: true };
+            // Use the board's name so the ghost, the follow label and the board agree.
+            if (inputs) return { playerId: id, name: entry?.name ?? (name || 'YOU'), ticks: b.ticks, rank, inputs, self: true };
           }
         }
         const g = await api.ghost(circuit.id, id);
@@ -253,7 +254,10 @@ export function App() {
   // Attract mode: replay the ghosts you picked behind the menu. Changing the
   // picks restarts the replay from the line; changing who you follow does not.
   const attractKey = selection
-    .map((id) => `${id}:${board.find((e) => e.playerId === id)?.ticks ?? 'x'}`)
+    .map((id) => {
+      const e = board.find((x) => x.playerId === id);
+      return `${id}:${e?.ticks ?? 'x'}:${e?.name ?? ''}`;
+    })
     .join(',');
   useEffect(() => {
     const eng = engine.current;
@@ -272,6 +276,7 @@ export function App() {
   }, [track, attractKey, mode === 'attract' || mode === 'loading']);
 
   const nameOk = NAME_RE.test(name.trim());
+  const boardName = board.find((e) => e.playerId === playerId)?.name;
 
   const race = useCallback(async () => {
     const eng = engine.current;
@@ -498,7 +503,13 @@ export function App() {
               <label className="field">
                 <span className="label">Driver tag</span>
                 <input value={name} onChange={(e) => setName(e.target.value.slice(0, 16))} placeholder="YOUR NAME" maxLength={16} autoComplete="nickname" spellCheck={false} />
-                <span className={`hint ${name && !nameOk ? 'err' : ''}`}>{name && !nameOk ? '2-16 letters, digits, spaces, . _ -' : 'Shown on the board and above your ghost.'}</span>
+                <span className={`hint ${name && !nameOk ? 'err' : ''}`}>
+                  {name && !nameOk
+                    ? '2-16 letters, digits, spaces, . _ -'
+                    : boardName && nameOk && boardName !== name.trim()
+                      ? `The board shows you as ${boardName}. Finish a race to change it to ${name.trim()}.`
+                      : 'Shown on the board and above your ghost.'}
+                </span>
               </label>
               <div className="ghostsel">
                 Racing against <b>{ghostNames.length === 0 ? 'nobody' : ghostNames.length <= 3 ? ghostNames.join(', ') : `${ghostNames.slice(0, 2).join(', ')} and ${ghostNames.length - 2} more`}</b>. Pick ghosts on the board.

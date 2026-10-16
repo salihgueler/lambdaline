@@ -79,6 +79,12 @@ export class LiveHub {
     void this.poll(circuit, ch);
   }
 
+  /** Re-read a board now, for changes that are not a new run (a renamed driver). */
+  refresh(circuit: string): void {
+    const ch = this.channels.get(circuit);
+    if (ch) void this.poll(circuit, ch);
+  }
+
   private async poll(circuit: string, ch: Channel): Promise<void> {
     // One query in flight per channel, however many viewers there are.
     if (ch.polling) return;

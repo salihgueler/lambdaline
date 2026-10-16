@@ -8,7 +8,7 @@
  * GSI:    byTime, pk (S) + ticks (N), projects name/region/createdAt/playerId
  */
 import { ConditionalCheckFailedException, DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import type { LeaderboardEntry, RunStore, StoredRun } from './store.ts';
 
 export class DynamoStore implements RunStore {
@@ -44,6 +44,26 @@ export class DynamoStore implements RunStore {
           // requests from the same player race each other.
           ConditionExpression: 'attribute_not_exists(sk) OR ticks > :t',
           ExpressionAttributeValues: { ':t': run.ticks },
+        }),
+      );
+      return true;
+    } catch (err) {
+      if (err instanceof ConditionalCheckFailedException) return false;
+      throw err;
+    }
+  }
+
+  async rename(circuit: string, playerId: string, name: string): Promise<boolean> {
+    try {
+      await this.doc.send(
+        new UpdateCommand({
+          TableName: this.table,
+          Key: { pk: circuit, sk: playerId },
+          UpdateExpression: 'SET #n = :n',
+          // Only an existing best run, and only when the tag actually changed.
+          ConditionExpression: 'attribute_exists(sk) AND #n <> :n',
+          ExpressionAttributeNames: { '#n': 'name' },
+          ExpressionAttributeValues: { ':n': name },
         }),
       );
       return true;
