@@ -23,24 +23,14 @@ export const CSS = {
 /** Your own ghost keeps one fixed color so you can always spot it. */
 export const SELF_GHOST = 0xc8a6ff;
 
-// Hue bands other ghosts may use, in degrees. They skip the player's orange,
-// the boost-pad yellow and your own ghost's lavender.
+// Hue bands other ghosts may use, in degrees: green through blue, and pink.
+// They skip the player's orange, the boost-pad yellow, and the violets and
+// purples so no other ghost can be mistaken for your own lavender one.
 const HUE_BANDS: Array<[number, number]> = [
-  [70, 250],
-  [290, 345],
+  [70, 235],
+  [320, 350],
 ];
 const HUE_SPAN = HUE_BANDS.reduce((n, [a, b]) => n + (b - a), 0);
-const MIN_GAP = 18;
-
-function hash(text: string): number {
-  // FNV-1a: cheap and stable, so a driver keeps their color across races.
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return h >>> 0;
-}
 
 /** HSL (degrees, 0-1, 0-1) to a 0xRRGGBB number, without pulling three.js into the UI bundle. */
 function hsl(h: number, s: number, l: number): number {
@@ -62,24 +52,24 @@ function hueAt(pos: number): number {
 }
 
 /**
- * A color per ghost id. The color comes from a hash of the id, so it looks random
- * but stays the same for a driver. Ghosts in the same race are pushed apart so no
- * two share a color.
+ * A random color per ghost, picked fresh every time a set of ghosts is built.
+ * Ghosts in the same set are spread around the hue wheel so no two share a
+ * color. `random` is injectable for tests.
  */
-export function ghostColors(ghosts: Array<{ id: string; self?: boolean }>): number[] {
-  const used: number[] = [];
-  return ghosts.map((g) => {
-    if (g.self) return SELF_GHOST;
-    let pos = hash(g.id) % HUE_SPAN;
-    for (let tries = 0; tries < 24; tries++) {
-      const hue = hueAt(pos);
-      if (used.every((u) => Math.min(Math.abs(u - hue), 360 - Math.abs(u - hue)) >= MIN_GAP)) break;
-      pos += 137.5; // golden angle: the next free spot is far from the last one
-    }
-    const hue = hueAt(pos);
-    used.push(hue);
-    return hsl(hue, 1, 0.68);
-  });
+export function ghostColors(ghosts: Array<{ self?: boolean }>, random: () => number = Math.random): number[] {
+  // Evenly spaced slots along the allowed hues, turned by a random amount and
+  // handed out in random order. Even spacing keeps a full board of 10 others
+  // about 20 degrees apart; the randomness makes every race look different.
+  const others = ghosts.filter((g) => !g.self).length;
+  const step = HUE_SPAN / Math.max(others, 1);
+  const offset = random() * HUE_SPAN;
+  const slots = Array.from({ length: others }, (_, k) => offset + k * step);
+  for (let i = slots.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [slots[i], slots[j]] = [slots[j], slots[i]];
+  }
+  let next = 0;
+  return ghosts.map((g) => (g.self ? SELF_GHOST : hsl(hueAt(slots[next++]), 1, 0.68)));
 }
 
 export const cssHex = (c: number): string => `#${c.toString(16).padStart(6, '0')}`;

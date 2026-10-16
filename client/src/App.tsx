@@ -219,7 +219,9 @@ export function App() {
       const entry = board.find((e) => e.id === id);
       const key = `${circuit.id}|${id}|${entry?.ticks ?? 'x'}|${entry?.name ?? ''}`;
       const hit = ghostCache.current.get(key);
-      if (hit) return { ...hit, rank };
+      // Only the entry for the tag in the field is "your best"; your other tags
+      // are ordinary ghosts with their own colors.
+      if (hit) return { ...hit, rank, self: id === myId };
       try {
         if (id === myId) {
           const b = local.best(circuit.id, name);
@@ -231,7 +233,7 @@ export function App() {
         const g = await api.ghost(circuit.id, id);
         const inputs = decodeInputs(g.inputs);
         if (!inputs) return null;
-        const data: GhostData = { id, name: g.name, ticks: g.ticks, rank, inputs, self: g.playerId === playerId };
+        const data: GhostData = { id, name: g.name, ticks: g.ticks, rank, inputs, self: id === myId };
         ghostCache.current.set(key, data);
         return data;
       } catch {

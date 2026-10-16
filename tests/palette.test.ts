@@ -13,22 +13,28 @@ const hueOf = (c: number): number => {
   return (h * 60 + 360) % 360;
 };
 
-const ids = Array.from({ length: 11 }, (_, i) => `0d6f1d1c-6a1f-4a55-9a26-6e8c1d6b1a${10 + i}~driver${i}`);
+// A full board: 10 other ghosts plus your own best.
+const board = [{ self: true }, ...Array.from({ length: 10 }, () => ({ self: false }))];
 
-test('every ghost in a race gets its own color, away from the player and boost colors', () => {
-  const colors = ghostColors(ids.map((id) => ({ id })));
-  const hues = colors.map(hueOf);
-  for (let i = 0; i < hues.length; i++) {
-    assert.ok(hues[i] >= 65, `hue ${hues[i].toFixed(0)} is too close to the player orange or boost yellow`);
-    for (let j = 0; j < i; j++) {
-      const gap = Math.min(Math.abs(hues[i] - hues[j]), 360 - Math.abs(hues[i] - hues[j]));
-      assert.ok(gap >= 15, `ghosts ${i} and ${j} are ${gap.toFixed(0)} degrees apart`);
+test('every ghost gets its own color, away from orange, yellow and purple', () => {
+  for (let run = 0; run < 200; run++) {
+    const colors = ghostColors(board);
+    assert.equal(colors[0], SELF_GHOST);
+    const hues = colors.slice(1).map(hueOf);
+    for (let i = 0; i < hues.length; i++) {
+      assert.ok(hues[i] >= 65 && hues[i] <= 352, `hue ${hues[i].toFixed(0)} is too close to orange or yellow`);
+      assert.ok(hues[i] <= 240 || hues[i] >= 315, `hue ${hues[i].toFixed(0)} looks like your own lavender ghost`);
+      for (let j = 0; j < i; j++) {
+        const gap = Math.min(Math.abs(hues[i] - hues[j]), 360 - Math.abs(hues[i] - hues[j]));
+        assert.ok(gap >= 14, `ghosts ${i} and ${j} are only ${gap.toFixed(0)} degrees apart`);
+      }
     }
   }
 });
 
-test('a driver keeps the same color, and your own ghost stays lavender', () => {
-  assert.deepEqual(ghostColors([{ id: ids[3] }]), ghostColors([{ id: ids[3] }]));
-  assert.equal(ghostColors([{ id: ids[0], self: true }])[0], SELF_GHOST);
-  assert.equal(ghostColors([{ id: 'pacer' }])[0], ghostColors([{ id: 'pacer' }, { id: ids[1] }])[0]);
+test('colors are picked fresh each time', () => {
+  const two = [{ self: false }, { self: false }];
+  const a = ghostColors(two, () => 0.1);
+  const b = ghostColors(two, () => 0.7);
+  assert.notDeepEqual(a, b);
 });
