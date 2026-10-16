@@ -1,8 +1,8 @@
 # I built a racing game on Lambda Web Functions where you race yourself and others
 
-When AWS announced [AWS Lambda Web Functions](https://aws.amazon.com/blogs/aws/announcing-aws-lambda-web-functions-for-fast-consistent-web-app-performance-anywhere/), I wanted to see how far one function could go, so I decided to bring my long lasting idea of building a game with three.js together with that.
+When AWS announced [AWS Lambda Web Functions](https://aws.amazon.com/blogs/aws/announcing-aws-lambda-web-functions-for-fast-consistent-web-app-performance-anywhere/), I wanted to see how far one function could go, so I decided to bring my long-lasting idea of building a game with three.js together with that.
 
-LambdaLine is a hover-car time trial in the browser. You race your own best run and other players' best runs, which the game replays as see-through cars next to yours. Racing games call these cars ghosts. There are three circuits. One traces the AWS Lambda λ and another follows the Amazon S3 bucket icon. [Play it](https://wbbn17qdbf81f1zj.lambda-web.global.on.aws) before you read on. A run takes under a minute and a half.
+LambdaLine is a hover-car time trial in the browser. You race your own best run and other players' best runs, which the game replays as see-through cars next to yours. Racing games call these cars ghosts. There are three circuits. One traces the AWS Lambda λ and another follows the Amazon S3 bucket icon.
 
 {{HERO_GIF: 8 to 10 second clip of a race start with many ghosts selected, showing the cars fanning out of the grid. Alt text: "A LambdaLine race with translucent ghost cars spreading out from the start grid."}}
 
@@ -127,19 +127,20 @@ Most of a run is the same key held for many ticks, so `shared/codec.ts` stores t
 A ghost is a second car driven by a recording instead of a keyboard. When you pick a driver, the browser fetches their log from `GET /api/ghost/:circuit/:entry`, where the entry id is your browser's player id plus your driver tag, and the engine in `client/src/game/engine.ts` sets up a car for it:
 
 ```ts
+const colors = ghostColors(list);
 list.forEach((data, i) => {
-  const color = data.self ? 0xc8a6ff : i === 0 ? COLORS.ghost : COLORS.ghostDeep;
+  const color = colors[i];
   const car = buildCar('ghost', color);
-  const tag = nameTag(data.self ? `YOU · ${data.name}` : `#${data.rank} ${data.name}`, fmt(data.ticks), data.self ? '#c8a6ff' : '#7df9ff');
+  const tag = nameTag(data.self ? `YOU · ${data.name}` : `#${data.rank} ${data.name}`, fmt(data.ticks), cssHex(color));
   const trail = new Trail(26, 0.09, color, 0.5);
   this.scene.add(car.root, tag, trail.mesh);
   const progress = progressCurve(track, data.inputs);
   const state = initialState(track);
-  this.ghosts.push({ data, car, tag, trail, state, prev: cloneState(state), progress });
+  this.ghosts.push({ data, color, car, tag, trail, state, prev: cloneState(state), progress });
 });
 ```
 
-1. Every ghost gets its own car, name tag and light trail. Your own best run is drawn in a different color.
+1. Every ghost gets its own car, name tag and light trail. `ghostColors` in `client/src/game/palette.ts` spaces the ghosts evenly around the color wheel, then turns and shuffles the colors at random, so each race looks different and no two ghosts share a color. Your own best run is always lavender. The other ghosts skip purple, so none of them looks like yours, and they skip the orange and yellow of your car and the boost pads.
 2. On every tick of the race, each ghost's state is stepped with its next recorded byte through the same `step()` function your car uses.
 3. `progressCurve` drives the whole recording once, up front, and stores how far along the lap the ghost was at every tick. That's what powers the live gap on the HUD, because the game can look up when the ghost reached the point you're at now.
 
