@@ -8,12 +8,12 @@ import { decodeInputs, encodeInputs } from '../shared/codec.ts';
 import { pacerInputs } from '../shared/pacer.ts';
 import { CIRCUITS, DEFAULT_CIRCUIT, circuitById } from '../shared/circuits.ts';
 import { SIM_VERSION, replay } from '../shared/sim.ts';
+import { ENTRY_RE, NAME_RE, entryId, nameKey } from '../shared/entry.ts';
 import type { Track } from '../shared/track.ts';
 import { LiveHub } from './live.ts';
 import type { LeaderboardEntry, RunStore } from './store.ts';
 
 export const PACER_ID = 'pacer';
-const NAME_RE = /^[A-Za-z0-9 ._-]{2,16}$/;
 const ID_RE = /^[a-f0-9-]{16,40}$/;
 
 interface Circuit {
@@ -54,7 +54,7 @@ export function createApp(opts: AppOptions) {
   function withPacer(key: string, entries: LeaderboardEntry[]): LeaderboardEntry[] {
     // Called with a circuit id or a board key ("pankow@v2").
     const p = circuit(key.split('@')[0]).pacer;
-    const pacer: LeaderboardEntry = { playerId: PACER_ID, name: 'PACER', ticks: p.ticks, region: 'sim', createdAt: 0 };
+    const pacer: LeaderboardEntry = { id: PACER_ID, playerId: PACER_ID, name: 'PACER', ticks: p.ticks, region: 'sim', createdAt: 0 };
     return [...entries, pacer].sort((a, b) => a.ticks - b.ticks || a.createdAt - b.createdAt).slice(0, 10);
   }
 
@@ -122,19 +122,19 @@ export function createApp(opts: AppOptions) {
     return c.json({ circuit: id, entries, region });
   });
 
-  app.get('/api/ghost/:circuit/:playerId', async (c) => {
-    const { circuit: id, playerId } = c.req.param();
+  app.get('/api/ghost/:circuit/:entry', async (c) => {
+    const { circuit: id, entry } = c.req.param();
     if (!known(id)) return c.json({ error: 'unknown circuit' }, 400);
-    if (playerId === PACER_ID) {
+    if (entry === PACER_ID) {
       const p = circuit(id).pacer;
-      return c.json({ playerId, name: 'PACER', ticks: p.ticks, lapTicks: p.lapTicks, inputs: p.inputs, region: 'sim' });
+      return c.json({ id: entry, playerId: PACER_ID, name: 'PACER', ticks: p.ticks, lapTicks: p.lapTicks, inputs: p.inputs, region: 'sim' });
     }
-    if (!ID_RE.test(playerId)) return c.json({ error: 'bad player id' }, 400);
-    const run = await store.getRun(board(id), playerId);
+    if (!ENTRY_RE.test(entry)) return c.json({ error: 'bad entry id' }, 400);
+    const run = await store.getRun(board(id), entry);
     if (!run) return c.json({ error: 'no ghost' }, 404);
     // Ghosts never change for a given best time, so browsers can cache them briefly.
     c.header('cache-control', 'public, max-age=30');
-    return c.json({ playerId, name: run.name, ticks: run.ticks, lapTicks: run.lapTicks, inputs: run.inputs, region: run.region });
+    return c.json({ id: entry, playerId: run.playerId, name: run.name, ticks: run.ticks, lapTicks: run.lapTicks, inputs: run.inputs, region: run.region });
   });
 
   app.post('/api/runs', bodyLimit({ maxSize: 48 * 1024, onError: (c) => c.json({ error: 'run too large' }, 413) }), async (c) => {
@@ -170,8 +170,13 @@ export function createApp(opts: AppOptions) {
       return c.json({ verified: false, reason: 'the replay did not cross the finish line', replayedTicks: result.ticks, replayMs, region }, 422);
     }
 
+    // Each driver tag gets its own entry. Entries stored before that are keyed
+    // by the bare player id; a run under the same tag keeps updating those.
+    const older = await store.getRun(board(id), playerId);
+    const entry = older && nameKey(older.name) === nameKey(name) ? playerId : entryId(playerId, name);
     const stored = await store.putIfFaster({
       circuit: board(id),
+      id: entry,
       playerId,
       name,
       ticks: result.ticks,
@@ -183,9 +188,7 @@ export function createApp(opts: AppOptions) {
     const rank = await store.rankOf(board(id), result.ticks);
     const pacerTicks = circuit(id).pacer.ticks;
     const displayRank = rank + (pacerTicks < result.ticks ? 1 : 0);
-    if (stored) hub.publishRun(board(id), { playerId, name, ticks: result.ticks, rank: displayRank, region });
-    // A slower run keeps the old best, but the board should still show the driver's current tag.
-    else if (await store.rename(board(id), playerId, name)) hub.refresh(board(id));
+    if (stored) hub.publishRun(board(id), { id: entry, playerId, name, ticks: result.ticks, rank: displayRank, region });
     return c.json({
       verified: true,
       ticks: result.ticks,
@@ -193,6 +196,7 @@ export function createApp(opts: AppOptions) {
       wallHits: result.wallHits,
       topSpeed: result.topSpeed,
       personalBest: stored,
+      entry,
       rank: displayRank,
       replayMs,
       replayedTicks: inputs.length,

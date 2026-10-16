@@ -20,7 +20,8 @@ import { buildSky, buildTrack, surfaceAt, type World } from './world.ts';
 export type Mode = 'loading' | 'attract' | 'countdown' | 'race' | 'finished' | 'paused';
 
 export interface GhostData {
-  playerId: string;
+  /** Board entry id (player + driver tag). */
+  id: string;
   name: string;
   ticks: number;
   rank: number;
@@ -278,12 +279,12 @@ export class Engine {
   }
 
   /** Pick which ghost the title-screen camera follows. Unknown ids fall back to the fastest. */
-  setFollow(playerId: string | null): void {
-    this.follow = playerId;
+  setFollow(id: string | null): void {
+    this.follow = id;
   }
 
   private followed(): GhostRunner | undefined {
-    return this.ghosts.find((g) => g.data.playerId === this.follow) ?? this.ghosts[0];
+    return this.ghosts.find((g) => g.data.id === this.follow) ?? this.ghosts[0];
   }
 
   startAttract(): void {
@@ -621,7 +622,7 @@ export class Engine {
       player: racing ? [s.x, s.z] : null,
       ghosts: this.ghosts.map((g) => ({ x: g.state.x, z: g.state.z, self: !!g.data.self, name: g.data.name })),
       attractName: this.mode === 'attract' && attractGhost ? `${attractGhost.data.rank > 0 ? `#${attractGhost.data.rank} ` : ''}${attractGhost.data.name} · ${fmt(attractGhost.data.ticks)}` : null,
-      followId: this.mode === 'attract' && attractGhost ? attractGhost.data.playerId : null,
+      followId: this.mode === 'attract' && attractGhost ? attractGhost.data.id : null,
       pad: (() => {
         const p = firstPad();
         return p ? { ...describePad(p), bits: this.controls.padBits(p) } : null;

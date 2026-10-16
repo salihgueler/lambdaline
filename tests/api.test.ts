@@ -44,21 +44,48 @@ test('a slower run never replaces a personal best', async () => {
   const r = await post(app, { circuit: CIRCUIT, playerId: ID_A, name: 'Salih', inputs: encodeInputs(slow) });
   assert.equal(r.json.verified, true);
   assert.equal(r.json.personalBest, false);
-  const ghost = (await (await app.request(`/api/ghost/${CIRCUIT}/${ID_A}`)).json()) as { ticks: number };
+  const ghost = (await (await app.request(`/api/ghost/${CIRCUIT}/${encodeURIComponent(String(r.json.entry))}`)).json()) as { ticks: number };
   assert.equal(ghost.ticks, replay(track, fast).ticks);
 });
 
-test('a slower run with a new tag keeps the best time but updates the name', async () => {
+type Board = { entries: Array<{ id: string; playerId: string; name: string; ticks: number }> };
+const leaderboard = async (app: ReturnType<typeof setup>['app']) => (await (await app.request(`/api/leaderboard?circuit=${CIRCUIT}`)).json()) as Board;
+
+test('each driver tag gets its own entry, and only a matching tag updates it', async () => {
   const { app } = setup();
   await post(app, { circuit: CIRCUIT, playerId: ID_A, name: 'Salih', inputs: encodeInputs(fast) });
-  const r = await post(app, { circuit: CIRCUIT, playerId: ID_A, name: 'King', inputs: encodeInputs(slow) });
-  assert.equal(r.json.personalBest, false);
-  const board = (await (await app.request(`/api/leaderboard?circuit=${CIRCUIT}`)).json()) as { entries: Array<{ playerId: string; name: string; ticks: number }> };
-  const mine = board.entries.find((e) => e.playerId === ID_A)!;
-  assert.equal(mine.name, 'King');
-  assert.equal(mine.ticks, replay(track, fast).ticks);
-  const ghost = (await (await app.request(`/api/ghost/${CIRCUIT}/${ID_A}`)).json()) as { name: string };
-  assert.equal(ghost.name, 'King');
+  const king = await post(app, { circuit: CIRCUIT, playerId: ID_A, name: 'King', inputs: encodeInputs(slow) });
+  assert.equal(king.json.personalBest, true, 'a new tag is a new entry, so its first run is its best');
+  let board = await leaderboard(app);
+  const mine = board.entries.filter((e) => e.playerId === ID_A);
+  assert.deepEqual(mine.map((e) => [e.name, e.ticks]), [['Salih', replay(track, fast).ticks], ['King', replay(track, slow).ticks]]);
+
+  // Same tag, different case: updates King's entry, but only when faster.
+  const slower = await post(app, { circuit: CIRCUIT, playerId: ID_A, name: 'king', inputs: encodeInputs(pacerInputs(track, 0.8)) });
+  assert.equal(slower.json.personalBest, false);
+  const faster = await post(app, { circuit: CIRCUIT, playerId: ID_A, name: 'KING', inputs: encodeInputs(pacerInputs(track, 1.0)) });
+  assert.equal(faster.json.personalBest, true);
+  board = await leaderboard(app);
+  assert.equal(board.entries.filter((e) => e.playerId === ID_A).length, 2);
+  const kingEntry = board.entries.find((e) => e.id === king.json.entry)!;
+  assert.equal(kingEntry.ticks, replay(track, pacerInputs(track, 1.0)).ticks);
+  assert.equal(board.entries.find((e) => e.name === 'Salih')!.ticks, replay(track, fast).ticks, 'Salih is untouched');
+
+  const ghost = (await (await app.request(`/api/ghost/${CIRCUIT}/${encodeURIComponent(kingEntry.id)}`)).json()) as { name: string; ticks: number };
+  assert.equal(ghost.ticks, kingEntry.ticks);
+});
+
+test('an entry stored before tags had their own entries keeps updating under its tag', async () => {
+  const store = new MemoryStore();
+  const { app } = createApp({ store, region: 'test-1', version: 'test', now, liveIntervalMs: 50 });
+  const board = `${CIRCUIT}@v${SIM_VERSION}`;
+  const slowTicks = replay(track, slow).ticks;
+  await store.putIfFaster({ circuit: board, id: ID_A, playerId: ID_A, name: 'Salih', ticks: slowTicks, lapTicks: [], inputs: encodeInputs(slow), region: 'old', createdAt: 0 });
+  const r = await post(app, { circuit: CIRCUIT, playerId: ID_A, name: 'salih', inputs: encodeInputs(fast) });
+  assert.equal(r.json.entry, ID_A);
+  assert.equal(r.json.personalBest, true);
+  const entries = (await leaderboard(app)).entries.filter((e) => e.playerId === ID_A);
+  assert.deepEqual(entries.map((e) => [e.id, e.ticks]), [[ID_A, replay(track, fast).ticks]]);
 });
 
 test('unfinished, malformed and unknown-circuit runs are rejected', async () => {

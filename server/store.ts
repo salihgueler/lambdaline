@@ -1,7 +1,10 @@
-/** Storage for verified runs. One best run per player per circuit. */
+/** Storage for verified runs. One best run per board entry (player + driver tag). */
 
 export interface StoredRun {
   circuit: string;
+  /** Board entry id, see shared/entry.ts. */
+  id: string;
+  /** The browser that drove it. */
   playerId: string;
   name: string;
   ticks: number;
@@ -12,6 +15,7 @@ export interface StoredRun {
 }
 
 export interface LeaderboardEntry {
+  id: string;
   playerId: string;
   name: string;
   ticks: number;
@@ -21,11 +25,9 @@ export interface LeaderboardEntry {
 
 export interface RunStore {
   readonly kind: string;
-  /** Write the run only if it beats the player's stored best. Returns true if written. */
+  /** Write the run only if it beats the entry's stored best. Returns true if written. */
   putIfFaster(run: StoredRun): Promise<boolean>;
-  /** Change the driver tag on a stored best run. Returns true if the name changed. */
-  rename(circuit: string, playerId: string, name: string): Promise<boolean>;
-  getRun(circuit: string, playerId: string): Promise<StoredRun | null>;
+  getRun(circuit: string, id: string): Promise<StoredRun | null>;
   top(circuit: string, limit: number): Promise<LeaderboardEntry[]>;
   /** 1-based rank a run of `ticks` would hold. */
   rankOf(circuit: string, ticks: number): Promise<number>;
@@ -37,22 +39,15 @@ export class MemoryStore implements RunStore {
   private readonly runs = new Map<string, StoredRun>();
 
   async putIfFaster(run: StoredRun): Promise<boolean> {
-    const key = `${run.circuit}|${run.playerId}`;
+    const key = `${run.circuit}|${run.id}`;
     const current = this.runs.get(key);
     if (current && current.ticks <= run.ticks) return false;
     this.runs.set(key, run);
     return true;
   }
 
-  async rename(circuit: string, playerId: string, name: string): Promise<boolean> {
-    const current = this.runs.get(`${circuit}|${playerId}`);
-    if (!current || current.name === name) return false;
-    current.name = name;
-    return true;
-  }
-
-  async getRun(circuit: string, playerId: string): Promise<StoredRun | null> {
-    return this.runs.get(`${circuit}|${playerId}`) ?? null;
+  async getRun(circuit: string, id: string): Promise<StoredRun | null> {
+    return this.runs.get(`${circuit}|${id}`) ?? null;
   }
 
   async top(circuit: string, limit: number): Promise<LeaderboardEntry[]> {
@@ -60,7 +55,7 @@ export class MemoryStore implements RunStore {
       .filter((r) => r.circuit === circuit)
       .sort((a, b) => a.ticks - b.ticks || a.createdAt - b.createdAt)
       .slice(0, limit)
-      .map(({ playerId, name, ticks, region, createdAt }) => ({ playerId, name, ticks, region, createdAt }));
+      .map(({ id, playerId, name, ticks, region, createdAt }) => ({ id, playerId, name, ticks, region, createdAt }));
   }
 
   async rankOf(circuit: string, ticks: number): Promise<number> {

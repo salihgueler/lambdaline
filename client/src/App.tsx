@@ -3,12 +3,12 @@ import { decodeInputs } from '../../shared/codec.ts';
 import { INPUT_DOWN, INPUT_DRIFT, INPUT_LEFT, INPUT_RIGHT, INPUT_UP, formatTicks } from '../../shared/sim.ts';
 import { CIRCUITS, DEFAULT_CIRCUIT, circuitById } from '../../shared/circuits.ts';
 import type { Track } from '../../shared/track.ts';
+import { NAME_RE, entryId, nameKey } from '../../shared/entry.ts';
 import { api, live, local, type CircuitInfo, type Entry, type LiveRun, type SubmitResult } from './api.ts';
 import { Engine, type FinishResult, type GhostData, type HudState, type Mode } from './game/engine.ts';
 import { Hud } from './ui/Hud.tsx';
 import { Logo, Minimap } from './ui/Brand.tsx';
 
-const NAME_RE = /^[A-Za-z0-9 ._-]{2,16}$/;
 
 /** Controller legend: each control lights up while the controller is sending it. */
 function PadLegend({ pad }: { pad: NonNullable<HudState['pad']> }) {
@@ -173,8 +173,8 @@ export function App() {
     return live(circuit.id, {
       board: (entries) => {
         setBoard((prev) => {
-          const before = new Map(prev.map((e) => [e.playerId, e.ticks]));
-          const changed = new Set(entries.filter((e) => before.get(e.playerId) !== e.ticks).map((e) => e.playerId));
+          const before = new Map(prev.map((e) => [e.id, e.ticks]));
+          const changed = new Set(entries.filter((e) => before.get(e.id) !== e.ticks).map((e) => e.id));
           if (prev.length > 0 && changed.size > 0) {
             setFlash(changed);
             setTimeout(() => setFlash(new Set()), 1900);
@@ -185,7 +185,7 @@ export function App() {
       run: (run) => {
         if (run.playerId === 'pacer') return;
         setToasts((t) => {
-          if (t.some((x) => x.run.playerId === run.playerId && x.run.ticks === run.ticks)) return t;
+          if (t.some((x) => x.run.id === run.id && x.run.ticks === run.ticks)) return t;
           const id = ++toastId.current;
           setTimeout(() => setToasts((all) => all.filter((x) => x.id !== id)), 5200);
           return [...t.slice(-3), { id, run }];
@@ -196,53 +196,56 @@ export function App() {
     });
   }, [circuit]);
 
-  const myBest = circuit ? local.best(circuit.id) : null;
+  // Every driver tag is its own board entry. "Yours" means the entry for the tag
+  // in the field right now; entries under your other tags are on the board too.
+  const nameOk = NAME_RE.test(name.trim());
+  const myEntry = board.find((e) => e.playerId === playerId && nameKey(e.name) === nameKey(name));
+  const myId = myEntry?.id ?? entryId(playerId, name);
+  const myBest = circuit && nameOk ? local.best(circuit.id, name) : null;
 
-  // Default ghost selection: the leader, plus your own best.
+  // Default ghost selection: the leader, plus your own best under this tag.
   const selection = useMemo(() => {
     if (selected) return selected;
     const ids: string[] = [];
-    if (board[0]) ids.push(board[0].playerId);
-    const mine = board.find((e) => e.playerId === playerId);
-    if ((mine || myBest) && !ids.includes(playerId)) ids.push(playerId);
+    if (board[0]) ids.push(board[0].id);
+    if ((myEntry || myBest) && !ids.includes(myId)) ids.push(myId);
     if (!ids.includes('pacer') && ids.length < 2) ids.push('pacer');
     return ids;
-  }, [selected, board, playerId, myBest]);
+  }, [selected, board, myEntry, myId, myBest]);
 
   const loadGhost = useCallback(
     async (id: string, rank: number): Promise<GhostData | null> => {
       if (!circuit) return null;
-      const entry = board.find((e) => e.playerId === id);
+      const entry = board.find((e) => e.id === id);
       const key = `${circuit.id}|${id}|${entry?.ticks ?? 'x'}|${entry?.name ?? ''}`;
       const hit = ghostCache.current.get(key);
       if (hit) return { ...hit, rank };
       try {
-        if (id === playerId) {
-          const b = local.best(circuit.id);
+        if (id === myId) {
+          const b = local.best(circuit.id, name);
           if (b && (!entry || b.ticks <= entry.ticks)) {
             const inputs = decodeInputs(b.inputs);
-            // Use the board's name so the ghost, the follow label and the board agree.
-            if (inputs) return { playerId: id, name: entry?.name ?? (name || 'YOU'), ticks: b.ticks, rank, inputs, self: true };
+            if (inputs) return { id, name: entry?.name ?? name.trim(), ticks: b.ticks, rank, inputs, self: true };
           }
         }
         const g = await api.ghost(circuit.id, id);
         const inputs = decodeInputs(g.inputs);
         if (!inputs) return null;
-        const data: GhostData = { playerId: id, name: g.name, ticks: g.ticks, rank, inputs, self: id === playerId };
+        const data: GhostData = { id, name: g.name, ticks: g.ticks, rank, inputs, self: g.playerId === playerId };
         ghostCache.current.set(key, data);
         return data;
       } catch {
         return null;
       }
     },
-    [circuit, board, playerId, name],
+    [circuit, board, playerId, name, myId],
   );
 
   const ghostsFor = useCallback(
     async (ids: string[]) => {
       const list = await Promise.all(
         ids.map((id) => {
-          const idx = board.findIndex((e) => e.playerId === id);
+          const idx = board.findIndex((e) => e.id === id);
           return loadGhost(id, idx >= 0 ? idx + 1 : 0);
         }),
       );
@@ -255,7 +258,7 @@ export function App() {
   // picks restarts the replay from the line; changing who you follow does not.
   const attractKey = selection
     .map((id) => {
-      const e = board.find((x) => x.playerId === id);
+      const e = board.find((x) => x.id === id);
       return `${id}:${e?.ticks ?? 'x'}:${e?.name ?? ''}`;
     })
     .join(',');
@@ -275,8 +278,6 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [track, attractKey, mode === 'attract' || mode === 'loading']);
 
-  const nameOk = NAME_RE.test(name.trim());
-  const boardName = board.find((e) => e.playerId === playerId)?.name;
 
   const race = useCallback(async () => {
     const eng = engine.current;
@@ -305,8 +306,8 @@ export function App() {
     }
     let cancelled = false;
     setVerify({ state: 'sending' });
-    const prevBest = local.best(circuit.id);
-    if (!demo && (!prevBest || finish.ticks < prevBest.ticks)) local.setBest(circuit.id, finish.ticks, finish.encoded);
+    const prevBest = local.best(circuit.id, name);
+    if (!demo && (!prevBest || finish.ticks < prevBest.ticks)) local.setBest(circuit.id, name.trim(), finish.ticks, finish.encoded);
     api
       .submit({ circuit: circuit.id, playerId, name: name.trim(), inputs: finish.encoded, claimedTicks: finish.ticks })
       .then((result) => {
@@ -388,7 +389,7 @@ export function App() {
   }, [follow]);
   const followingId = hud?.followId ?? null;
 
-  const ghostNames = selection.map((id) => (id === playerId ? 'your best' : id === 'pacer' ? 'PACER' : (board.find((e) => e.playerId === id)?.name ?? '?')));
+  const ghostNames = selection.map((id) => (id === myId ? 'your best' : id === 'pacer' ? 'PACER' : (board.find((e) => e.id === id)?.name ?? '?')));
 
   return (
     <>
@@ -504,11 +505,7 @@ export function App() {
                 <span className="label">Driver tag</span>
                 <input value={name} onChange={(e) => setName(e.target.value.slice(0, 16))} placeholder="YOUR NAME" maxLength={16} autoComplete="nickname" spellCheck={false} />
                 <span className={`hint ${name && !nameOk ? 'err' : ''}`}>
-                  {name && !nameOk
-                    ? '2-16 letters, digits, spaces, . _ -'
-                    : boardName && nameOk && boardName !== name.trim()
-                      ? `The board shows you as ${boardName}. Finish a race to change it to ${name.trim()}.`
-                      : 'Shown on the board and above your ghost.'}
+                  {name && !nameOk ? '2-16 letters, digits, spaces, . _ -' : 'Shown on the board and above your ghost.'}
                 </span>
               </label>
               <div className="ghostsel">
@@ -531,7 +528,7 @@ export function App() {
               </div>
               <ol className="rows">
                 {board.map((e, i) => (
-                  <li key={e.playerId} className={`row ${e.playerId === playerId ? 'me' : ''} ${flash.has(e.playerId) ? 'flash' : ''}`}>
+                  <li key={e.id} className={`row ${e.playerId === playerId ? 'me' : ''} ${flash.has(e.id) ? 'flash' : ''}`}>
                     <span className="rank num">{String(i + 1).padStart(2, '0')}</span>
                     <span className="who">
                       {e.name}
@@ -540,22 +537,22 @@ export function App() {
                     <span className="t num">{formatTicks(e.ticks)}</span>
                     <button
                       type="button"
-                      className={`eye ${followingId === e.playerId ? 'on' : ''}`}
-                      aria-pressed={followingId === e.playerId}
+                      className={`eye ${followingId === e.id ? 'on' : ''}`}
+                      aria-pressed={followingId === e.id}
                       aria-label={`Follow ${e.name} in the background`}
                       title="Follow in the background"
-                      onClick={() => followGhost(e.playerId)}
+                      onClick={() => followGhost(e.id)}
                     >
                       <FollowIcon />
                     </button>
                     <button
                       type="button"
-                      className={`chk ${selection.includes(e.playerId) ? 'on' : ''}`}
-                      aria-pressed={selection.includes(e.playerId)}
+                      className={`chk ${selection.includes(e.id) ? 'on' : ''}`}
+                      aria-pressed={selection.includes(e.id)}
                       aria-label={`Race against ${e.name}`}
-                      onClick={() => toggle(e.playerId)}
+                      onClick={() => toggle(e.id)}
                     >
-                      {selection.includes(e.playerId) ? <PickIcon /> : null}
+                      {selection.includes(e.id) ? <PickIcon /> : null}
                     </button>
                   </li>
                 ))}

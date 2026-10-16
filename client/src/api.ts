@@ -1,5 +1,6 @@
 /** Thin client for the LambdaLine API served by the Web Function. */
 import { SIM_VERSION } from '../../shared/sim.ts';
+import { nameKey } from '../../shared/entry.ts';
 
 export interface CircuitInfo {
   id: string;
@@ -13,6 +14,8 @@ export interface CircuitInfo {
 }
 
 export interface Entry {
+  /** Board entry id: one per player and driver tag. */
+  id: string;
   playerId: string;
   name: string;
   ticks: number;
@@ -21,6 +24,7 @@ export interface Entry {
 }
 
 export interface Ghost {
+  id: string;
   playerId: string;
   name: string;
   ticks: number;
@@ -35,6 +39,7 @@ export interface SubmitResult {
   ticks: number;
   lapTicks?: number[];
   personalBest?: boolean;
+  entry?: string;
   rank?: number;
   replayMs: number;
   replayedTicks: number;
@@ -62,7 +67,7 @@ async function getJson<T>(url: string): Promise<T> {
 export const api = {
   circuits: () => getJson<{ circuits: CircuitInfo[]; region: string }>('/api/circuits'),
   leaderboard: (circuit: string) => getJson<{ entries: Entry[]; region: string }>(`/api/leaderboard?circuit=${encodeURIComponent(circuit)}`),
-  ghost: (circuit: string, playerId: string) => getJson<Ghost>(`/api/ghost/${encodeURIComponent(circuit)}/${encodeURIComponent(playerId)}`),
+  ghost: (circuit: string, entry: string) => getJson<Ghost>(`/api/ghost/${encodeURIComponent(circuit)}/${encodeURIComponent(entry)}`),
   async whoami(): Promise<WhoAmI & { rttMs: number }> {
     const t0 = performance.now();
     const w = await getJson<WhoAmI>('/api/whoami');
@@ -81,6 +86,7 @@ export const api = {
 };
 
 export interface LiveRun {
+  id: string;
   playerId: string;
   name: string;
   ticks: number;
@@ -147,12 +153,13 @@ export const local = {
   setCircuit(id: string): void {
     localStorage.setItem(CIRCUIT_KEY, id);
   },
-  best(circuit: string): { ticks: number; inputs: string } | null {
-    // Your best is kept per physics version: an older run would not replay the same way.
-    const raw = localStorage.getItem(`lambdaline.best.${circuit}@v${SIM_VERSION}`);
+  // Your best is kept per physics version (an older run would not replay the
+  // same way) and per driver tag, because each tag is its own board entry.
+  best(circuit: string, name: string): { ticks: number; inputs: string } | null {
+    const raw = localStorage.getItem(`lambdaline.best.${circuit}@v${SIM_VERSION}.${nameKey(name)}`);
     return raw ? (JSON.parse(raw) as { ticks: number; inputs: string }) : null;
   },
-  setBest(circuit: string, ticks: number, inputs: string): void {
-    localStorage.setItem(`lambdaline.best.${circuit}@v${SIM_VERSION}`, JSON.stringify({ ticks, inputs }));
+  setBest(circuit: string, name: string, ticks: number, inputs: string): void {
+    localStorage.setItem(`lambdaline.best.${circuit}@v${SIM_VERSION}.${nameKey(name)}`, JSON.stringify({ ticks, inputs }));
   },
 };

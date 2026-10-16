@@ -10,6 +10,7 @@
 import type { LeaderboardEntry, RunStore } from './store.ts';
 
 export interface LiveRunEvent {
+  id: string;
   playerId: string;
   name: string;
   ticks: number;
@@ -79,12 +80,6 @@ export class LiveHub {
     void this.poll(circuit, ch);
   }
 
-  /** Re-read a board now, for changes that are not a new run (a renamed driver). */
-  refresh(circuit: string): void {
-    const ch = this.channels.get(circuit);
-    if (ch) void this.poll(circuit, ch);
-  }
-
   private async poll(circuit: string, ch: Channel): Promise<void> {
     // One query in flight per channel, however many viewers there are.
     if (ch.polling) return;
@@ -97,11 +92,11 @@ export class LiveHub {
       // Entries that are new or faster since the last poll came from somewhere
       // else (another environment or Region). Announce them on the ticker.
       if (prev) {
-        const before = new Map(prev.map((e) => [e.playerId, e.ticks]));
+        const before = new Map(prev.map((e) => [e.id, e.ticks]));
         entries.forEach((e, i) => {
-          const old = before.get(e.playerId);
+          const old = before.get(e.id);
           if (old === undefined || old > e.ticks) {
-            const run: LiveRunEvent = { playerId: e.playerId, name: e.name, ticks: e.ticks, rank: i + 1, region: e.region };
+            const run: LiveRunEvent = { id: e.id, playerId: e.playerId, name: e.name, ticks: e.ticks, rank: i + 1, region: e.region };
             for (const l of ch.listeners) l({ type: 'run', run });
           }
         });
@@ -118,7 +113,7 @@ export class LiveHub {
 function sameBoard(a: LeaderboardEntry[], b: LeaderboardEntry[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
-    if (a[i].playerId !== b[i].playerId || a[i].ticks !== b[i].ticks || a[i].name !== b[i].name) return false;
+    if (a[i].id !== b[i].id || a[i].ticks !== b[i].ticks || a[i].name !== b[i].name) return false;
   }
   return true;
 }

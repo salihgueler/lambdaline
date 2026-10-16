@@ -3,7 +3,8 @@
  * the Web Function serves from, so each Region reads and writes its local
  * replica.
  *
- * Table:  pk (S) = circuit id, sk (S) = player id
+ * Table:  pk (S) = board key ("pankow@v2"), sk (S) = entry id
+ *         (player id + driver tag, or a bare player id for older entries)
  * Circuits are fixed, so runs are kept: items carry no expiresAt.
  * GSI:    byTime, pk (S) + ticks (N), projects name/region/createdAt/playerId
  */
@@ -31,7 +32,7 @@ export class DynamoStore implements RunStore {
           TableName: this.table,
           Item: {
             pk: run.circuit,
-            sk: run.playerId,
+            sk: run.id,
             playerId: run.playerId,
             name: run.name,
             ticks: run.ticks,
@@ -40,8 +41,8 @@ export class DynamoStore implements RunStore {
             region: run.region,
             createdAt: run.createdAt,
           },
-          // A player's slower run never overwrites their best one, even if two
-          // requests from the same player race each other.
+          // A slower run never overwrites the entry's best one, even if two
+          // requests for the same entry race each other.
           ConditionExpression: 'attribute_not_exists(sk) OR ticks > :t',
           ExpressionAttributeValues: { ':t': run.ticks },
         }),
@@ -53,46 +54,14 @@ export class DynamoStore implements RunStore {
     }
   }
 
-  async rename(circuit: string, playerId: string, name: string): Promise<boolean> {
-    const run = await this.getRun(circuit, playerId);
-    if (!run || run.name === name) return false;
-    try {
-      // PutItem, not UpdateItem, so the function's role needs no new permission.
-      // The condition makes sure a faster run that landed in between is never
-      // overwritten with this older copy.
-      await this.doc.send(
-        new PutCommand({
-          TableName: this.table,
-          Item: {
-            pk: circuit,
-            sk: playerId,
-            playerId,
-            name,
-            ticks: run.ticks,
-            lapTicks: run.lapTicks,
-            inputs: run.inputs,
-            region: run.region,
-            createdAt: run.createdAt,
-          },
-          ConditionExpression: 'ticks = :t AND #n <> :n',
-          ExpressionAttributeNames: { '#n': 'name' },
-          ExpressionAttributeValues: { ':t': run.ticks, ':n': name },
-        }),
-      );
-      return true;
-    } catch (err) {
-      if (err instanceof ConditionalCheckFailedException) return false;
-      throw err;
-    }
-  }
-
-  async getRun(circuit: string, playerId: string): Promise<StoredRun | null> {
-    const res = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: circuit, sk: playerId } }));
+  async getRun(circuit: string, id: string): Promise<StoredRun | null> {
+    const res = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: circuit, sk: id } }));
     const item = res.Item;
     if (!item) return null;
     return {
       circuit,
-      playerId,
+      id,
+      playerId: String(item.playerId),
       name: String(item.name),
       ticks: Number(item.ticks),
       lapTicks: Array.isArray(item.lapTicks) ? item.lapTicks.map(Number) : [],
@@ -113,7 +82,9 @@ export class DynamoStore implements RunStore {
         Limit: limit,
       }),
     );
+    // Table keys are always projected into a GSI, so sk is here.
     return (res.Items ?? []).map((item) => ({
+      id: String(item.sk),
       playerId: String(item.playerId),
       name: String(item.name),
       ticks: Number(item.ticks),
