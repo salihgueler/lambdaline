@@ -15,7 +15,7 @@ The whole backend is one Lambda web function, served from three AWS Regions behi
 - how the same function serves the game, saves runs and streams a live leaderboard
 - how to deploy your own copy to three Regions and ship a breaking change with revisions
 
-The [source code is on GitHub]({{REPO_URL}}).
+The [source code is on GitHub](https://github.com/salihgueler/lambdaline).
 
 ## How Lambda Web Functions works
 
@@ -38,17 +38,17 @@ In each Region, the same function serves the game files and the API, and reads a
 
 ## How I built it
 
-Everything is TypeScript (my favorite). The frontend is React and Vite with three.js, the server is [Hono](https://hono.dev/), and a `shared/` folder holds the track builder and the physics that both sides run. Each part below links to its file, and [docs/how-it-works.md]({{REPO_URL}}/blob/main/docs/how-it-works.md) has the longer version with code.
+Everything is TypeScript (my favorite). The frontend is React and Vite with three.js, the server is [Hono](https://hono.dev/), and a `shared/` folder holds the track builder and the physics that both sides run. Each part below links to its file, and [docs/how-it-works.md](https://github.com/salihgueler/lambdaline/blob/main/docs/how-it-works.md) has the longer version with code.
 
 ### The tracks are built from code
 
-Every track is a closed centerline that [`shared/circuits.ts`]({{REPO_URL}}/blob/main/shared/circuits.ts) builds when the game loads, so there's no track file to download or keep in sync. For the two logo circuits, I drew the outline on a grid and gave each corner a radius. Pankow comes from a generator with a fixed seed, and I kept the layout I liked by keeping the seed.
+Every track is a closed centerline that [`shared/circuits.ts`](https://github.com/salihgueler/lambdaline/blob/main/shared/circuits.ts) builds when the game loads, so there's no track file to download or keep in sync. For the two logo circuits, I drew the outline on a grid and gave each corner a radius. Pankow comes from a generator with a fixed seed, and I kept the layout I liked by keeping the seed.
 
 The game ships no textures, 3D models or sound files. The sky and the ghost cars are GLSL shaders and the engine sound comes from the Web Audio API, so the whole client is 205 KB after Brotli compression.
 
 ### A run is a recording of key presses
 
-The simulation runs at a fixed 60 ticks per second and reads one byte of input per tick. Physics never reads the wall clock, so the frame rate only changes how smoothly the game draws. These are the constants in [`shared/sim.ts`]({{REPO_URL}}/blob/main/shared/sim.ts):
+The simulation runs at a fixed 60 ticks per second and reads one byte of input per tick. Physics never reads the wall clock, so the frame rate only changes how smoothly the game draws. These are the constants in [`shared/sim.ts`](https://github.com/salihgueler/lambdaline/blob/main/shared/sim.ts):
 
 ```ts
 export const TICK_RATE = 60;
@@ -67,7 +67,7 @@ export const INPUT_MASK = 31;
 1. Five bits per tick cover throttle, brake, left, right and drift.
 2. `MAX_TICKS` caps how long a run can be, which also caps how much CPU one run can cost the server.
 
-Most of a run is the same key held for many ticks, so [`shared/codec.ts`]({{REPO_URL}}/blob/main/shared/codec.ts) stores it as run-length encoded pairs of value and count:
+Most of a run is the same key held for many ticks, so [`shared/codec.ts`](https://github.com/salihgueler/lambdaline/blob/main/shared/codec.ts) stores it as run-length encoded pairs of value and count:
 
 ```ts
 export function encodeInputs(inputs: ArrayLike<number>): string {
@@ -86,11 +86,11 @@ export function encodeInputs(inputs: ArrayLike<number>): string {
 
 Holding the throttle down a straight for two seconds becomes two bytes. My best run on Pankow, 1:03.917, is 3,835 ticks in 478 bytes.
 
-The physics must give the same result in every JavaScript engine, so [`shared/dmath.ts`]({{REPO_URL}}/blob/main/shared/dmath.ts) rebuilds `Math.sin`, `Math.cos` and `Math.atan2` from basic arithmetic. I haven't tested Firefox or Safari against Lambda yet.
+The physics must give the same result in every JavaScript engine, so [`shared/dmath.ts`](https://github.com/salihgueler/lambdaline/blob/main/shared/dmath.ts) rebuilds `Math.sin`, `Math.cos` and `Math.atan2` from basic arithmetic. I haven't tested Firefox or Safari against Lambda yet.
 
 ### A recording becomes a ghost
 
-Ghosts are cheap because a run is a recording of key presses. When you pick drivers on the title screen, the browser downloads their recordings and [`client/src/game/engine.ts`]({{REPO_URL}}/blob/main/client/src/game/engine.ts) drives each one through the same `step()` function as your car, one byte per tick:
+Ghosts are cheap because a run is a recording of key presses. When you pick drivers on the title screen, the browser downloads their recordings and [`client/src/game/engine.ts`](https://github.com/salihgueler/lambdaline/blob/main/client/src/game/engine.ts) drives each one through the same `step()` function as your car, one byte per tick:
 
 ```ts
 for (const g of this.ghosts) {
@@ -110,7 +110,7 @@ The following image shows the title screen on Lambda-Ring. The board plays in th
 
 ### One plain Node.js server serves everything
 
-[`server/index.ts`]({{REPO_URL}}/blob/main/server/index.ts) listens on the address Lambda provides and falls back to loopback, so the same file runs on my laptop and on Lambda:
+[`server/index.ts`](https://github.com/salihgueler/lambdaline/blob/main/server/index.ts) listens on the address Lambda provides and falls back to loopback, so the same file runs on my laptop and on Lambda:
 
 ```ts
 // Bind exactly what Lambda gives us. The fallback is loopback for local runs.
@@ -120,7 +120,7 @@ const server = serve({ fetch: app.fetch, hostname: host, port: Number(port) }, (
 });
 ```
 
-The server builds the circuits on the first request, because it has to start listening within about 10 seconds. [`server/static.ts`]({{REPO_URL}}/blob/main/server/static.ts) serves the Vite build from the same package. Hashed files under `/assets/` get a one-year cache, and `index.html` revalidates on every load, so players get a new revision on their next visit.
+The server builds the circuits on the first request, because it has to start listening within about 10 seconds. [`server/static.ts`](https://github.com/salihgueler/lambdaline/blob/main/server/static.ts) serves the Vite build from the same package. Hashed files under `/assets/` get a one-year cache, and `index.html` revalidates on every load, so players get a new revision on their next visit.
 
 Each execution environment is a long-lived Node.js process, and you can watch one being reused on the live game:
 
@@ -136,7 +136,7 @@ When I ran it three times in a row, `requestsServed` went from 142 to 143 to 144
 
 ### The server drives every run before it counts
 
-When you finish, the browser posts your recording to `POST /api/runs`. [`server/app.ts`]({{REPO_URL}}/blob/main/server/app.ts) drives it through the same physics and uses its own tick count as your time:
+When you finish, the browser posts your recording to `POST /api/runs`. [`server/app.ts`](https://github.com/salihgueler/lambdaline/blob/main/server/app.ts) drives it through the same physics and uses its own tick count as your time:
 
 ```ts
 // The official time comes from replaying the inputs here, never from the client.
@@ -151,7 +151,7 @@ if (!result.finished) {
 }
 ```
 
-On a warm environment, the replay took 1.2 to 2.1 ms per run, and the `server-timing` header puts that number on the finish card. Then [`server/dynamo-store.ts`]({{REPO_URL}}/blob/main/server/dynamo-store.ts) saves the run with a conditional write:
+On a warm environment, the replay took 1.2 to 2.1 ms per run, and the `server-timing` header puts that number on the finish card. Then [`server/dynamo-store.ts`](https://github.com/salihgueler/lambdaline/blob/main/server/dynamo-store.ts) saves the run with a conditional write:
 
 ```ts
 // A slower run never overwrites the entry's best one, even if two
@@ -162,13 +162,13 @@ ExpressionAttributeValues: { ':t': run.ticks },
 
 The stored recording is the ghost, so saving a run and publishing its ghost are one write.
 
-This also means nobody can post a made-up time. [`scripts/try-to-cheat.ts`]({{REPO_URL}}/blob/main/scripts/try-to-cheat.ts) claims 20 seconds with a recording of full throttle and no steering, and gets a `422` because the car never crosses the finish line.
+This also means nobody can post a made-up time. [`scripts/try-to-cheat.ts`](https://github.com/salihgueler/lambdaline/blob/main/scripts/try-to-cheat.ts) claims 20 seconds with a recording of full throttle and no steering, and gets a `422` because the car never crosses the finish line.
 
 {{FINISH_CARD_IMAGE: finish card after a Pankow run, with the "Replayed on Lambda in eu-west-1 in X ms" line and the rank visible. Alt text: "The LambdaLine finish card showing the lap times, the rank and the time Lambda took to replay the run."}}
 
 ### The leaderboard streams over SSE
 
-Every browser on the title screen keeps an `/api/live` stream open, and a new best time shows up on everyone's board within a few seconds. Instead of one DynamoDB query per viewer, [`server/live.ts`]({{REPO_URL}}/blob/main/server/live.ts) runs one poller per circuit in each environment. It queries every two seconds and only sends the board when it changes. The function timeout is 300 seconds and covers the whole stream, so the stream route in `server/app.ts` closes each stream itself:
+Every browser on the title screen keeps an `/api/live` stream open, and a new best time shows up on everyone's board within a few seconds. Instead of one DynamoDB query per viewer, [`server/live.ts`](https://github.com/salihgueler/lambdaline/blob/main/server/live.ts) runs one poller per circuit in each environment. It queries every two seconds and only sends the board when it changes. The function timeout is 300 seconds and covers the whole stream, so the stream route in `server/app.ts` closes each stream itself:
 
 ```ts
 // Close politely before the revision timeout so the browser reconnects
@@ -205,7 +205,7 @@ npm install
 npm run dev
 ```
 
-The deploy scripts are TypeScript too, written with the AWS SDK for JavaScript. Create the AWS resources once with [`scripts/aws/setup.ts`]({{REPO_URL}}/blob/main/scripts/aws/setup.ts). It creates an IAM role that can only write logs and read and write the table, a private versioned S3 bucket for deployment packages, and the `ghostline-runs` table with replicas in us-east-1 and ap-northeast-1. It's safe to run again.
+The deploy scripts are TypeScript too, written with the AWS SDK for JavaScript. Create the AWS resources once with [`scripts/aws/setup.ts`](https://github.com/salihgueler/lambdaline/blob/main/scripts/aws/setup.ts). It creates an IAM role that can only write logs and read and write the table, a private versioned S3 bucket for deployment packages, and the `ghostline-runs` table with replicas in us-east-1 and ap-northeast-1. It's safe to run again.
 
 ```bash
 AWS_PROFILE=<your-profile> npx tsx scripts/aws/setup.ts
@@ -218,7 +218,7 @@ npm run package
 AWS_PROFILE=<your-profile> npx tsx scripts/aws/deploy.ts
 ```
 
-[`scripts/aws/deploy.ts`]({{REPO_URL}}/blob/main/scripts/aws/deploy.ts) uploads the package and describes a revision with the `@aws-sdk/client-lambda-web` client:
+[`scripts/aws/deploy.ts`](https://github.com/salihgueler/lambdaline/blob/main/scripts/aws/deploy.ts) uploads the package and describes a revision with the `@aws-sdk/client-lambda-web` client:
 
 ```ts
 const buildConfig: BuildConfig = {
@@ -263,7 +263,7 @@ await lambdaWeb.send(
 );
 ```
 
-The client points at the home Region, so you manage all three Regions from there. I live in Berlin, but Europe (Frankfurt) isn't one of the five Regions where Web Functions launched, so Ireland is the home Region. The script prints both domain names when the endpoints are active, and the [README]({{REPO_URL}}#readme) lists the settings you can change.
+The client points at the home Region, so you manage all three Regions from there. I live in Berlin, but Europe (Frankfurt) isn't one of the five Regions where Web Functions launched, so Ireland is the home Region. The script prints both domain names when the endpoints are active, and the [README](https://github.com/salihgueler/lambdaline#readme) lists the settings you can change.
 
 ## Ship a breaking change with revisions
 
@@ -319,6 +319,6 @@ The version 2 boards are still short. [Play LambdaLine](https://wbbn17qdbf81f1zj
 - [AWS Lambda Web Functions product page](https://aws.amazon.com/lambda/lambda-web-functions/)
 - [Lambda Web Functions in the AWS Lambda Developer Guide](https://docs.aws.amazon.com/lambda/latest/dg/web-functions.html)
 - [DynamoDB global tables](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/GlobalTables.html)
-- [LambdaLine source code]({{REPO_URL}})
+- [LambdaLine source code](https://github.com/salihgueler/lambdaline)
 
 {{AUTHOR_BIO}}
