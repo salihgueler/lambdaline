@@ -131,7 +131,7 @@ function settle(endpointName: string, weights: RevisionWeight[]): Promise<GetWeb
 
 function gitVersion(): string {
   try {
-    return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim();
+    return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
   } catch {
     return String(Math.floor(Date.now() / 1000));
   }
