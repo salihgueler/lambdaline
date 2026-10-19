@@ -67,13 +67,40 @@ export const INPUT_MASK = 31;
 1. Five bits per tick cover throttle, brake, left, right and drift.
 2. `MAX_TICKS` caps how long a run can be, which also caps how much CPU one run can cost the server.
 
-Most of a run is the same key held for many ticks, so [`shared/codec.ts`]({{REPO_URL}}/blob/main/shared/codec.ts) stores it as run-length encoded pairs. My best run on Pankow, 1:03.917, is 3,835 ticks in 478 bytes.
+Most of a run is the same key held for many ticks, so [`shared/codec.ts`]({{REPO_URL}}/blob/main/shared/codec.ts) stores it as run-length encoded pairs of value and count:
+
+```ts
+export function encodeInputs(inputs: ArrayLike<number>): string {
+  const pairs: number[] = [];
+  let i = 0;
+  while (i < inputs.length) {
+    const v = inputs[i] & INPUT_MASK;
+    let run = 1;
+    while (i + run < inputs.length && (inputs[i + run] & INPUT_MASK) === v && run < 255) run++;
+    pairs.push(v, run);
+    i += run;
+  }
+  return toBase64Url(Uint8Array.from(pairs));
+}
+```
+
+Holding the throttle down a straight for two seconds becomes two bytes. My best run on Pankow, 1:03.917, is 3,835 ticks in 478 bytes.
 
 The physics must give the same result in every JavaScript engine, so [`shared/dmath.ts`]({{REPO_URL}}/blob/main/shared/dmath.ts) rebuilds `Math.sin`, `Math.cos` and `Math.atan2` from basic arithmetic. I haven't tested Firefox or Safari against Lambda yet.
 
 ### A recording becomes a ghost
 
-Ghosts are cheap because a run is a recording of key presses. When you pick drivers on the title screen, the browser downloads their recordings and [`client/src/game/engine.ts`]({{REPO_URL}}/blob/main/client/src/game/engine.ts) drives each one through the same `step()` function as your car, one byte per tick. Each driver tag keeps one ghost per circuit, its best run, and a new tag gets its own place on the board.
+Ghosts are cheap because a run is a recording of key presses. When you pick drivers on the title screen, the browser downloads their recordings and [`client/src/game/engine.ts`]({{REPO_URL}}/blob/main/client/src/game/engine.ts) drives each one through the same `step()` function as your car, one byte per tick:
+
+```ts
+for (const g of this.ghosts) {
+  g.prev = cloneState(g.state);
+  const t = g.state.tick;
+  step(track, g.state, t < g.data.inputs.length ? g.data.inputs[t] : 0);
+}
+```
+
+A ghost is a car whose next input comes from a recording instead of a keyboard. When the recording runs out, the ghost coasts. Each driver tag keeps one ghost per circuit, its best run, and a new tag gets its own place on the board.
 
 Before the race, the game drives every recording once and stores how far along the lap each ghost was at each tick. That takes a few milliseconds per ghost and powers the live gap on screen. You can select the whole board, so each ghost fades when many others are within 7 m of it.
 
@@ -95,11 +122,45 @@ const server = serve({ fetch: app.fetch, hostname: host, port: Number(port) }, (
 
 The server builds the circuits on the first request, because it has to start listening within about 10 seconds. [`server/static.ts`]({{REPO_URL}}/blob/main/server/static.ts) serves the Vite build from the same package. Hashed files under `/assets/` get a one-year cache, and `index.html` revalidates on every load, so players get a new revision on their next visit.
 
-Each execution environment is a long-lived Node.js process. When I called `/api/whoami` three times in a row, one environment answered all three and its `requestsServed` counter went from 24 to 26.
+Each execution environment is a long-lived Node.js process, and you can watch one being reused on the live game:
+
+```bash
+curl https://wbbn17qdbf81f1zj.lambda-web.global.on.aws/api/whoami
+```
+
+```json
+{"region":"eu-west-1","version":"2c02bc2","store":"dynamodb","environmentAgeSeconds":16334,"requestsServed":142,"liveConnections":2}
+```
+
+When I ran it three times in a row, `requestsServed` went from 142 to 143 to 144, and the same environment, about four and a half hours old, answered all three. The counter is a module-level variable, so it lives as long as the environment does. `liveConnections` counts the open leaderboard streams in that environment.
 
 ### The server drives every run before it counts
 
-When you finish, the browser posts your recording to `POST /api/runs`. [`server/app.ts`]({{REPO_URL}}/blob/main/server/app.ts) drives it through the same physics and uses its own tick count as your time. On a warm environment, that took 1.2 to 2.1 ms per run. A conditional write keeps one best run per driver tag, even when two runs under the same tag arrive at once. The stored recording is the ghost, so saving a run and publishing its ghost are one write.
+When you finish, the browser posts your recording to `POST /api/runs`. [`server/app.ts`]({{REPO_URL}}/blob/main/server/app.ts) drives it through the same physics and uses its own tick count as your time:
+
+```ts
+// The official time comes from replaying the inputs here, never from the client.
+const { track } = circuit(id);
+const t0 = performance.now();
+const result = replay(track, inputs);
+const replayMs = performance.now() - t0;
+c.header('server-timing', `replay;dur=${replayMs.toFixed(2)}`);
+// ...
+if (!result.finished) {
+  return c.json({ verified: false, reason: 'the replay did not cross the finish line', replayedTicks: result.ticks, replayMs, region }, 422);
+}
+```
+
+On a warm environment, the replay took 1.2 to 2.1 ms per run, and the `server-timing` header puts that number on the finish card. Then [`server/dynamo-store.ts`]({{REPO_URL}}/blob/main/server/dynamo-store.ts) saves the run with a conditional write:
+
+```ts
+// A slower run never overwrites the entry's best one, even if two
+// requests for the same entry race each other.
+ConditionExpression: 'attribute_not_exists(sk) OR ticks > :t',
+ExpressionAttributeValues: { ':t': run.ticks },
+```
+
+The stored recording is the ghost, so saving a run and publishing its ghost are one write.
 
 This also means nobody can post a made-up time. [`scripts/try-to-cheat.ts`]({{REPO_URL}}/blob/main/scripts/try-to-cheat.ts) claims 20 seconds with a recording of full throttle and no steering, and gets a `422` because the car never crosses the finish line.
 
@@ -107,7 +168,23 @@ This also means nobody can post a made-up time. [`scripts/try-to-cheat.ts`]({{RE
 
 ### The leaderboard streams over SSE
 
-Every browser on the title screen keeps an `/api/live` stream open, and a new best time shows up on everyone's board within a few seconds. Instead of one DynamoDB query per viewer, [`server/live.ts`]({{REPO_URL}}/blob/main/server/live.ts) runs one poller per circuit in each environment. It queries every two seconds and only sends the board when it changes. The function timeout is 300 seconds and covers the whole stream, so the server closes each stream at 240 seconds and tells the browser to reconnect.
+Every browser on the title screen keeps an `/api/live` stream open, and a new best time shows up on everyone's board within a few seconds. Instead of one DynamoDB query per viewer, [`server/live.ts`]({{REPO_URL}}/blob/main/server/live.ts) runs one poller per circuit in each environment. It queries every two seconds and only sends the board when it changes. The function timeout is 300 seconds and covers the whole stream, so the stream route in `server/app.ts` closes each stream itself:
+
+```ts
+// Close politely before the revision timeout so the browser reconnects
+// on its own schedule instead of seeing a cut stream.
+const closeAt = Date.now() + 240_000;
+try {
+  while (open && Date.now() < closeAt) {
+    // ... send queued board updates, or a keep-alive every 15 seconds
+  }
+  if (open) await stream.writeSSE({ event: 'bye', data: '{}', retry: 500 });
+} finally {
+  unsubscribe();
+}
+```
+
+`retry: 500` tells the browser's `EventSource` to reconnect after half a second, so a viewer never sees a dropped stream.
 
 The following image shows a race in progress on Lambda-Ring.
 
@@ -141,7 +218,15 @@ npm run package
 AWS_PROFILE=<your-profile> ./scripts/aws/deploy.sh
 ```
 
-The first deploy creates the function with two endpoints and prints their domain names. `dev` lives in the home Region and follows every new revision, and `global` spans all three Regions. I live in Berlin, but Europe (Frankfurt) isn't one of the five Regions where Web Functions launched, so Ireland is the home Region. The [README]({{REPO_URL}}#readme) lists the settings you can change.
+The first deploy creates the function with two endpoints and prints their domain names. `dev` lives in the home Region and follows every new revision. `global` is the one call that makes the game multi-Region:
+
+```bash
+"${LW[@]}" create-web-function-endpoint --function-name "$NAME" --endpoint-name global \
+  --endpoint-type MultiRegion --regions $REGIONS --auth-type ApplicationManaged \
+  --revision-weights "[{\"revisionId\":\"$REV\",\"weight\":100}]" >/dev/null
+```
+
+`LW` is `aws lambda-web --region eu-west-1`, so you manage all three Regions from the home Region. `ApplicationManaged` means the endpoint is public and the app handles its own auth. I live in Berlin, but Europe (Frankfurt) isn't one of the five Regions where Web Functions launched, so Ireland is the home Region. The [README]({{REPO_URL}}#readme) lists the settings you can change.
 
 ## Ship a breaking change with revisions
 
