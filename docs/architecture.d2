@@ -1,0 +1,73 @@
+# LambdaLine architecture for the blog post.
+# Render: d2 --layout dagre --theme 0 --pad 40 docs/architecture.d2 blog/images/architecture.png
+direction: down
+classes: {
+  box: {
+    style: {
+      fill: "#F2F3F5"
+      stroke: "#5F6B7A"
+      stroke-width: 2
+      font-color: "#16191F"
+      font-size: 24
+      border-radius: 10
+    }
+  }
+  accent: {
+    style: {
+      fill: "#FFF1E5"
+      stroke: "#E07000"
+      stroke-width: 3
+      font-color: "#16191F"
+      font-size: 24
+      bold: true
+      border-radius: 10
+    }
+  }
+  region: {
+    style: {
+      fill: "#FFFFFF"
+      stroke: "#5F6B7A"
+      stroke-dash: 4
+      font-color: "#16191F"
+      font-size: 24
+      bold: true
+    }
+  }
+  line: {
+    style.stroke: "#16191F"
+    style.stroke-width: 2
+  }
+}
+
+browser: "Player's browser\nthree.js game with the same\nphysics code as the server" {class: box}
+
+endpoint: "Global endpoint\none URL, sends each request to the\nRegion with the lowest latency" {class: accent}
+
+ireland: "Europe (Ireland)" {
+  class: region
+  fn: "Web function\nHono server" {class: accent}
+  db: "DynamoDB replica" {class: box}
+  fn <-> db: {class: line}
+}
+virginia: "US East (N. Virginia)" {
+  class: region
+  fn: "Web function\nHono server" {class: accent}
+  db: "DynamoDB replica" {class: box}
+  fn <-> db: {class: line}
+}
+tokyo: "Asia Pacific (Tokyo)" {
+  class: region
+  fn: "Web function\nHono server" {class: accent}
+  db: "DynamoDB replica" {class: box}
+  fn <-> db: {class: line}
+}
+
+table: "DynamoDB global table ghostline-runs\nreplicates every run to all three Regions" {class: box; style.stroke-dash: 4}
+
+browser -> endpoint: "game files, runs, live board (SSE)" {class: line; style.font-size: 20; style.font-color: "#16191F"}
+endpoint -> ireland.fn: {class: line}
+endpoint -> virginia.fn: {class: line}
+endpoint -> tokyo.fn: {class: line}
+ireland.db <-> table: {class: line; style.stroke-dash: 4}
+virginia.db <-> table: {class: line; style.stroke-dash: 4}
+tokyo.db <-> table: {class: line; style.stroke-dash: 4}
