@@ -195,6 +195,7 @@ When you finish, the browser posts the circuit, the physics version, your player
 ```ts
 // A browser still running an older build drives older physics. Its run cannot replay here.
 if (body.sim !== undefined && body.sim !== SIM_VERSION) return c.json({ error: 'the game was updated, reload the page to race on the new physics' }, 409);
+// ... validates the player id, the driver tag and the input log
 
 // The official time comes from replaying the inputs here, never from the client.
 const { track } = circuit(id);
