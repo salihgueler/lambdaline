@@ -88,6 +88,12 @@ AWS_PROFILE=<your-profile> PROMOTE=1 npx tsx scripts/aws/deploy.ts  # all global
 
 Don't use `CANARY` for a physics change. Requests aren't pinned to a revision, so a page loaded from one revision can submit its run to the other, and the server refuses runs recorded with different physics.
 
+The script checks the flags before it uploads anything:
+
+- `CANARY` takes a whole percent from 1 to 99, and `PROMOTE` only takes `1`. Setting both is an error.
+- A canary splits traffic with the revision that serves the most global traffic now. If the global endpoint has no other revision to split with, the script stops instead of quietly sending all traffic to the new one.
+- On the very first deploy, `CANARY` is ignored, because the new revision is the only one there is.
+
 ### Settings
 
 All three scripts read these environment variables:
@@ -110,4 +116,4 @@ If you set `REGIONS` yourself, keep it equal to `HOME_REGION` plus `REPLICAS`, s
 AWS_PROFILE=<your-profile> npx tsx scripts/aws/teardown.ts
 ```
 
-The script asks you to type the function name, then deletes both endpoints, the function, the table replicas and the table, the code bucket and the IAM role. It waits for each replica removal, so it takes a few minutes. It keeps the log groups under `/aws/lambda/web/`, so delete those in the Amazon CloudWatch console if you don't need them.
+The script asks you to type the function name, then deletes both endpoints, the function, the table replicas and the table, the code bucket and the IAM role. It waits for each replica removal and for the table to be gone, so it takes a few minutes, and you can run `setup.ts` again straight after. Anything that's already gone is skipped, and any other error stops the script. It keeps the log groups under `/aws/lambda/web/`, so delete those in the Amazon CloudWatch console if you don't need them.

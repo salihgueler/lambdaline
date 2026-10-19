@@ -117,6 +117,7 @@ The entry point in `server/index.ts` binds to whatever Lambda provides and falls
 ```ts
 const region = process.env.AWS_REGION ?? 'local';
 const version = process.env.LAMBDALINE_VERSION ?? 'dev';
+// ... makeStore() picks DynamoDB or the in-memory store, see note 2
 
 const store = await makeStore();
 const { app } = createApp({ store, region, version });
@@ -182,10 +183,10 @@ curl https://wbbn17qdbf81f1zj.lambda-web.global.on.aws/api/whoami
 ```
 
 ```json
-{"region":"eu-west-1","version":"bc5298a","store":"dynamodb","environmentAgeSeconds":478,"requestsServed":24,"liveConnections":0}
+{"region":"eu-west-1","version":"2c02bc2","store":"dynamodb","environmentAgeSeconds":16334,"requestsServed":142,"liveConnections":2}
 ```
 
-When I ran it three times in a row, `requestsServed` went from 24 to 25 to 26 while `environmentAgeSeconds` went from 478 to 479, so the same process, eight minutes old, answered all three. The counter is a module-level variable. It survives between requests and resets when Lambda starts a new environment.
+When I ran it three times in a row, `requestsServed` went from 142 to 143 to 144, and the same environment, about four and a half hours old, answered all three. The counter is a module-level variable. It survives between requests and resets when Lambda starts a new environment. `liveConnections` counts the open leaderboard streams in that environment.
 
 ## Saving a run and its ghost
 
@@ -201,6 +202,7 @@ const t0 = performance.now();
 const result = replay(track, inputs);
 const replayMs = performance.now() - t0;
 c.header('server-timing', `replay;dur=${replayMs.toFixed(2)}`);
+// ... logs a warning if the browser's claimed time differs from the replay
 
 if (!result.finished) {
   return c.json({ verified: false, reason: 'the replay did not cross the finish line', replayedTicks: result.ticks, replayMs, region }, 422);
@@ -223,7 +225,7 @@ const stored = await store.putIfFaster({
 });
 ```
 
-1. A run recorded with different physics would drive a different line, so the server refuses it with a `409` before doing anything else. "Change the physics with revisions" below shows when that happens.
+1. A run recorded with different physics would drive a different line, so the server refuses it with a `409` before doing anything else. "Changing the physics with revisions" below shows when that happens.
 2. `circuit(id)` builds the track and the Pacer run once per execution environment and keeps them in a `Map`. Every later request in that environment reuses them.
 3. The stored log is the ghost. Saving a run and publishing its ghost are the same write.
 4. `putIfFaster` is a conditional write: `attribute_not_exists(sk) OR ticks > :t`. The sort key is the entry id, so DynamoDB keeps one best run per driver tag, even when two requests for the same tag race each other.
