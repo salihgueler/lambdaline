@@ -10,6 +10,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import {
   CreateWebFunctionCommand,
   CreateWebFunctionEndpointCommand,
@@ -25,18 +26,19 @@ import {
   type ServiceConfig,
 } from '@aws-sdk/client-lambda-web';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { isNotFound, loadConfig, poll, required } from './config.ts';
+import { globalMove, loadConfig, nextWeights, orNull, poll, required, ROOT } from './config.ts';
 
 const cfg = await loadConfig();
 const { name: functionName, homeRegion } = cfg;
 const key = `${functionName}/function.zip`;
 const version = gitVersion();
-const canary = canaryPercent(process.env.CANARY);
-const promote = process.env.PROMOTE === '1';
+// Check the flags before uploading anything.
+const move = globalMove(process.env.CANARY, process.env.PROMOTE);
 
 // 1. Upload the package. The bucket is versioned, so the revision can pin this exact upload.
 const s3 = new S3Client({ region: homeRegion });
-const upload = await s3.send(new PutObjectCommand({ Bucket: cfg.bucket, Key: key, Body: await readFile('dist/function.zip') }));
+const body = await readFile(join(ROOT, 'dist', 'function.zip'));
+const upload = await s3.send(new PutObjectCommand({ Bucket: cfg.bucket, Key: key, Body: body }));
 const versionId = required(upload.VersionId, 'object version; is the bucket versioned? Run setup.ts');
 console.log(`uploaded ${key} version ${versionId} (build ${version})`);
 
@@ -56,7 +58,7 @@ const serviceConfig: ServiceConfig = {
 // 3. Create the function on the first run, otherwise add a revision to it.
 const lambdaWeb = new LambdaWebClient({ region: homeRegion });
 let revisionId: string;
-if (!(await functionExists())) {
+if (!(await orNull(() => lambdaWeb.send(new GetWebFunctionCommand({ functionName }))))) {
   const created = await lambdaWeb.send(
     new CreateWebFunctionCommand({
       functionName,
@@ -83,7 +85,7 @@ console.log(`revision ${revisionId} is ${revision.state}`);
 const dev = await settle('dev', [{ revisionId, weight: 100 }]);
 
 // 5. The global endpoint serves every Region and only moves when asked.
-let global = await getEndpoint('global');
+let global = await orNull(() => lambdaWeb.send(new GetWebFunctionEndpointCommand({ functionName, endpointName: 'global' })));
 if (!global) {
   await lambdaWeb.send(
     new CreateWebFunctionEndpointCommand({
@@ -96,16 +98,10 @@ if (!global) {
     }),
   );
   console.log('created global endpoint');
+  if (move.kind === 'canary') console.log('CANARY ignored: the first deploy sends all global traffic to the only revision');
   global = await settle('global', [{ revisionId, weight: 100 }]);
-} else if (canary !== null || promote) {
-  const current = [...(global.revisionWeights ?? [])].sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0))[0]?.revisionId;
-  const weights: RevisionWeight[] =
-    canary !== null && current !== undefined && current !== revisionId
-      ? [
-          { revisionId: current, weight: 100 - canary },
-          { revisionId, weight: canary },
-        ]
-      : [{ revisionId, weight: 100 }];
+} else if (move.kind !== 'stay') {
+  const weights = nextWeights(global.revisionWeights ?? [], revisionId, move);
   await lambdaWeb.send(new UpdateWebFunctionEndpointCommand({ functionName, endpointName: 'global', revisionWeights: weights }));
   console.log(`global: ${weights.map((w) => `${w.weight}% ${w.revisionId}`).join(', ')}`);
   global = await settle('global', weights);
@@ -117,25 +113,6 @@ console.log(`dev:    https://${dev.domainName}`);
 console.log(`global: https://${global.domainName}`);
 for (const [region, endpoint] of Object.entries(global.regionalEndpoints ?? {})) {
   console.log(`  ${region} ${endpoint.state} ${endpoint.updateStatus ?? ''}`);
-}
-
-async function functionExists(): Promise<boolean> {
-  try {
-    await lambdaWeb.send(new GetWebFunctionCommand({ functionName }));
-    return true;
-  } catch (err) {
-    if (isNotFound(err)) return false;
-    throw err;
-  }
-}
-
-async function getEndpoint(endpointName: string): Promise<GetWebFunctionEndpointCommandOutput | null> {
-  try {
-    return await lambdaWeb.send(new GetWebFunctionEndpointCommand({ functionName, endpointName }));
-  } catch (err) {
-    if (isNotFound(err)) return null;
-    throw err;
-  }
 }
 
 /** Wait until an endpoint is active, done updating, and routes the given weights. */
@@ -158,11 +135,4 @@ function gitVersion(): string {
   } catch {
     return String(Math.floor(Date.now() / 1000));
   }
-}
-
-function canaryPercent(value: string | undefined): number | null {
-  if (value === undefined || value === '') return null;
-  const percent = Number(value);
-  if (!Number.isInteger(percent) || percent < 1 || percent > 99) throw new Error('CANARY must be a whole percent from 1 to 99');
-  return percent;
 }

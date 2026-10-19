@@ -25,7 +25,7 @@ import {
   PutPublicAccessBlockCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
-import { isNotFound, loadConfig, poll, type Config } from './config.ts';
+import { loadConfig, orNull, poll, type Config } from './config.ts';
 
 const cfg = await loadConfig();
 console.log(`account=${cfg.account} home=${cfg.homeRegion} replicas=[${cfg.replicas.join(' ')}] bucket=${cfg.bucket} table=${cfg.table}`);
@@ -37,10 +37,7 @@ console.log('setup done');
 
 async function setupRole({ account, name, role, table }: Config): Promise<void> {
   const iam = new IAMClient({ region: 'us-east-1' });
-  try {
-    await iam.send(new GetRoleCommand({ RoleName: role }));
-  } catch (err) {
-    if (!isNotFound(err)) throw err;
+  if (!(await orNull(() => iam.send(new GetRoleCommand({ RoleName: role }))))) {
     const trust = {
       Version: '2012-10-17',
       Statement: [{ Effect: 'Allow', Principal: { Service: 'lambda.amazonaws.com' }, Action: 'sts:AssumeRole' }],
@@ -75,15 +72,12 @@ async function setupRole({ account, name, role, table }: Config): Promise<void> 
 }
 
 function isLocationConstraint(region: string): region is BucketLocationConstraint {
-  return (Object.values(BucketLocationConstraint) as string[]).includes(region);
+  return Object.values(BucketLocationConstraint).some((known: string) => known === region);
 }
 
 async function setupBucket({ account, bucket, homeRegion, name }: Config): Promise<void> {
   const s3 = new S3Client({ region: homeRegion });
-  try {
-    await s3.send(new HeadBucketCommand({ Bucket: bucket }));
-  } catch (err) {
-    if (!isNotFound(err)) throw err;
+  if (!(await orNull(() => s3.send(new HeadBucketCommand({ Bucket: bucket }))))) {
     if (homeRegion === 'us-east-1') {
       await s3.send(new CreateBucketCommand({ Bucket: bucket }));
     } else {
@@ -122,10 +116,9 @@ async function setupTable({ homeRegion, replicas, table }: Config): Promise<void
   const ddb = new DynamoDBClient({ region: homeRegion });
   const describe = (): Promise<DescribeTableCommandOutput> => ddb.send(new DescribeTableCommand({ TableName: table }));
 
-  try {
-    await describe();
-  } catch (err) {
-    if (!isNotFound(err)) throw err;
+  const existing = await orNull(describe);
+  if (existing?.Table?.TableStatus === 'DELETING') throw new Error(`table ${table} is still being deleted; run setup again in a minute`);
+  if (!existing) {
     await ddb.send(
       new CreateTableCommand({
         TableName: table,
@@ -157,21 +150,35 @@ async function setupTable({ homeRegion, replicas, table }: Config): Promise<void
     await ddb.send(new UpdateTimeToLiveCommand({ TableName: table, TimeToLiveSpecification: { Enabled: true, AttributeName: 'expiresAt' } }));
   }
 
-  // A global table takes one replica change at a time.
-  const settled = (): Promise<DescribeTableCommandOutput> =>
-    poll(`table ${table}`, describe, ({ Table }) => {
-      const states = [Table?.TableStatus, ...(Table?.Replicas ?? []).map((r) => r.ReplicaStatus)];
-      return !states.some((s) => s === 'CREATING' || s === 'UPDATING');
-    }, { intervalMs: 10_000, timeoutMs: 20 * 60_000 });
+  // A global table takes one replica change at a time. Right after a change the
+  // table can report ACTIVE before the new replica is listed, so wait for every
+  // replica we expect to be present as well as idle.
+  const settled = (expected: string[]): Promise<DescribeTableCommandOutput> =>
+    poll(
+      `table ${table}`,
+      describe,
+      ({ Table }) => {
+        const listed = Table?.Replicas ?? [];
+        if (!expected.every((region) => listed.some((r) => r.RegionName === region))) return false;
+        const states = [Table?.TableStatus, ...listed.map((r) => r.ReplicaStatus)];
+        return !states.some((s) => s === 'CREATING' || s === 'UPDATING');
+      },
+      { intervalMs: 10_000, timeoutMs: 20 * 60_000 },
+    );
 
+  const present: string[] = [];
   for (const region of replicas) {
     const { Table } = await describe();
-    if ((Table?.Replicas ?? []).some((r) => r.RegionName === region)) continue;
-    await settled();
+    if ((Table?.Replicas ?? []).some((r) => r.RegionName === region)) {
+      present.push(region);
+      continue;
+    }
+    await settled(present);
     await ddb.send(new UpdateTableCommand({ TableName: table, ReplicaUpdates: [{ Create: { RegionName: region } }] }));
     console.log(`adding replica ${region}`);
+    present.push(region);
   }
-  const { Table } = await settled();
+  const { Table } = await settled(replicas);
   console.log(`table: ${[Table?.TableStatus, ...(Table?.Replicas ?? []).map((r) => `${r.RegionName}=${r.ReplicaStatus}`)].join(', ')}`);
 
   for (const region of replicas) {

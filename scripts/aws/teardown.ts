@@ -9,6 +9,7 @@ import {
   DescribeTableCommand,
   DynamoDBClient,
   UpdateTableCommand,
+  waitUntilTableNotExists,
   type DescribeTableCommandOutput,
 } from '@aws-sdk/client-dynamodb';
 import { DeleteRoleCommand, DeleteRolePolicyCommand, IAMClient } from '@aws-sdk/client-iam';
@@ -20,7 +21,7 @@ import {
   waitUntilWebFunctionEndpointDeleted,
 } from '@aws-sdk/client-lambda-web';
 import { DeleteBucketCommand, DeleteObjectsCommand, ListObjectVersionsCommand, S3Client, type ObjectIdentifier } from '@aws-sdk/client-s3';
-import { isNotFound, loadConfig, poll } from './config.ts';
+import { isNotFound, loadConfig, orNull, poll } from './config.ts';
 
 const cfg = await loadConfig();
 const { name: functionName, homeRegion, table, bucket, role } = cfg;
@@ -36,14 +37,9 @@ if (answer !== functionName) {
 
 /** Run a delete and treat "already gone" as success. */
 async function gone(what: string, del: () => Promise<unknown>): Promise<boolean> {
-  try {
-    await del();
-    console.log(`deleted ${what}`);
-    return true;
-  } catch (err) {
-    if (isNotFound(err)) return false;
-    throw err;
-  }
+  if ((await orNull(del)) === null) return false;
+  console.log(`deleted ${what}`);
+  return true;
 }
 
 // Web function: endpoints first, then the function and its revisions.
@@ -59,14 +55,7 @@ if (await gone('function', () => lambdaWeb.send(new DeleteWebFunctionCommand({ f
 
 // Table: one replica removal at a time, then the home table once it's idle.
 const ddb = new DynamoDBClient({ region: homeRegion });
-const describe = async (): Promise<DescribeTableCommandOutput | null> => {
-  try {
-    return await ddb.send(new DescribeTableCommand({ TableName: table }));
-  } catch (err) {
-    if (isNotFound(err)) return null;
-    throw err;
-  }
-};
+const describe = (): Promise<DescribeTableCommandOutput | null> => orNull(() => ddb.send(new DescribeTableCommand({ TableName: table })));
 for (const region of cfg.replicas) {
   const current = await describe();
   if (!current?.Table?.Replicas?.some((r) => r.RegionName === region)) continue;
@@ -80,7 +69,10 @@ for (const region of cfg.replicas) {
 }
 if (await describe()) {
   await poll(`table ${table}`, describe, (d) => d === null || d.Table?.TableStatus === 'ACTIVE', { intervalMs: 10_000, timeoutMs: 20 * 60_000 });
-  await gone(`table ${table}`, () => ddb.send(new DeleteTableCommand({ TableName: table })));
+  if (await gone(`table ${table}`, () => ddb.send(new DeleteTableCommand({ TableName: table })))) {
+    // DeleteTable returns while the table is still DELETING. Wait, so setup.ts can run straight after.
+    await waitUntilTableNotExists({ client: ddb, maxWaitTime: 600 }, { TableName: table });
+  }
 }
 
 // Bucket: delete every object version and delete marker, then the bucket.
