@@ -1,8 +1,8 @@
 # How I built a game where you race yourself and others running on Lambda Web Functions
 
-In case you met me once, you know I am into gaming. I have been either building 2d games or text based games to showcase the cool stuff you can build on AWS. Recently I wanted to build a three.js game, so when AWS announced [AWS Lambda Web Functions](https://aws.amazon.com/blogs/aws/announcing-aws-lambda-web-functions-for-fast-consistent-web-app-performance-anywhere/), I thought “Why not build a racing game where you race yourself and others?” and built LambdaLine.
+If you've met me, you know I'm into gaming. I have been either building 2D games or text-based games to showcase the cool stuff you can build on AWS. Recently I wanted to build a three.js game, so when AWS announced [AWS Lambda Web Functions](https://aws.amazon.com/blogs/aws/announcing-aws-lambda-web-functions-for-fast-consistent-web-app-performance-anywhere/), I thought "Why not build a racing game where you race yourself and others?" and built LambdaLine.
 
-LambdaLine, is a hover-car time trial game working fully in the browser. You race your own best run and other players' best runs, which the game replays as see-through cars next to yours. Racing games call these cars ghosts.
+LambdaLine is a hover-car time trial game working fully in the browser. You race your own best run and other players' best runs, which the game replays as see-through cars next to yours. Racing games call these cars ghosts.
 
 There are three circuits. The Großer Preis von Pankow (inspired by my neighborhood) is a procedural track over rolling hills, Lambda-Ring traces the AWS Lambda λ, and S3 Bucket Speedway follows the Amazon Simple Storage Service (Amazon S3) bucket icon. [Play it here](https://wbbn17qdbf81f1zj.lambda-web.global.on.aws). A run takes under a minute and a half.
 
