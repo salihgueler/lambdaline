@@ -284,32 +284,60 @@ I tried to measure how many streams share one environment by opening 60 at once.
 
 ## One function in three Regions
 
-`scripts/aws/setup.sh` runs once. It creates three resources:
+`scripts/aws/setup.ts` runs once. It creates three resources:
 
 - an IAM role that can only write logs and call `GetItem`, `PutItem` and `Query` on the table
 - a private, versioned S3 bucket for deployment packages, with a bucket policy that only allows Lambda to read objects for this function's revisions
 - the `ghostline-runs` DynamoDB table with on-demand capacity, plus replicas in us-east-1 and ap-northeast-1
 
-`scripts/aws/deploy.sh` uploads `dist/function.zip`, pins the S3 object version, and creates the function on its first run:
+`scripts/aws/deploy.ts` uses `@aws-sdk/client-lambda-web`. It uploads `dist/function.zip`, pins the S3 object version, and describes the revision:
 
-```bash
-"${LW[@]}" create-web-function --function-name "$NAME" \
-  --revision-config "{\"buildConfig\":$BUILD,\"serviceConfig\":$SERVICE}" \
-  --endpoint-config '{"endpointName":"dev","endpointType":"HomeRegion","authType":"ApplicationManaged","autoDeploymentMode":"LatestRevision"}' >/dev/null
+```ts
+const buildConfig: BuildConfig = {
+  codeConfig: { s3Object: { bucket: cfg.bucket, key, versionId } },
+  runtimeConfig: { runtime: 'nodejs24.x' },
+};
+const serviceConfig: ServiceConfig = {
+  executionRoleArn: cfg.roleArn,
+  timeoutSeconds: 300,
+  maxConcurrencyPerEnvironment: 96,
+  environmentVariables: { TABLE_NAME: cfg.table, LAMBDALINE_VERSION: version, NODE_OPTIONS: '--enable-source-maps' },
+  telemetryConfig: { loggingConfig: { applicationLogLevel: 'INFO', systemLogLevel: 'INFO' } },
+};
+```
+
+On the first run, it creates the function together with its `dev` endpoint:
+
+```ts
+const created = await lambdaWeb.send(
+  new CreateWebFunctionCommand({
+    functionName,
+    revisionConfig: { buildConfig, serviceConfig },
+    endpointConfig: { endpointName: 'dev', endpointType: 'HomeRegion', authType: 'ApplicationManaged', autoDeploymentMode: 'LatestRevision' },
+  }),
+);
 ```
 
 Then it creates the global endpoint:
 
-```bash
-"${LW[@]}" create-web-function-endpoint --function-name "$NAME" --endpoint-name global \
-  --endpoint-type MultiRegion --regions $REGIONS --auth-type ApplicationManaged \
-  --revision-weights "[{\"revisionId\":\"$REV\",\"weight\":100}]" >/dev/null
+```ts
+await lambdaWeb.send(
+  new CreateWebFunctionEndpointCommand({
+    functionName,
+    endpointName: 'global',
+    endpointType: 'MultiRegion',
+    regions: cfg.regions,
+    authType: 'ApplicationManaged',
+    revisionWeights: [{ revisionId, weight: 100 }],
+  }),
+);
 ```
 
-1. `LW` is `aws lambda-web --region eu-west-1`. You manage everything from the home Region.
-2. The `dev` endpoint lives only in the home Region and picks up every new revision automatically.
-3. The `global` endpoint spans all three Regions and only moves when you change its weights.
-4. `ApplicationManaged` means the endpoint is public and the app handles its own auth. For an anonymous game, that's what I wanted.
+1. The build config says what to run and the service config says how to run it. `maxConcurrencyPerEnvironment` is how many requests one environment takes at once, and `timeoutSeconds` also caps every SSE stream.
+2. The client points at the home Region. You manage everything from there.
+3. The `dev` endpoint lives only in the home Region and picks up every new revision automatically.
+4. The `global` endpoint spans all three Regions and only moves when you change its weights.
+5. `ApplicationManaged` means the endpoint is public and the app handles its own auth. For an anonymous game, that's what I wanted.
 
 I live in Berlin, but Europe (Frankfurt) isn't one of the five Regions where Web Functions launched, so Ireland is the home Region. From Germany, a warm request round trip took 36 to 45 ms. To check the routing, I resolved the global hostname with client subnets from the US and Japan, then called `/api/whoami` on each address. us-east-1 and ap-northeast-1 each answered with their own Region name, and the Tokyo replica already had the run I'd submitted in Ireland.
 
@@ -318,9 +346,9 @@ I live in Berlin, but Europe (Frankfurt) isn't one of the five Regions where Web
 Revisions are immutable. Each deploy creates a new one, the `dev` endpoint switches to it, and the global endpoint stays where it was until you move it:
 
 ```bash
-AWS_PROFILE=<your-profile> ./scripts/aws/deploy.sh            # dev only
-AWS_PROFILE=<your-profile> CANARY=10 ./scripts/aws/deploy.sh  # 10 percent of global traffic
-AWS_PROFILE=<your-profile> PROMOTE=1 ./scripts/aws/deploy.sh  # all global traffic
+AWS_PROFILE=<your-profile> npx tsx scripts/aws/deploy.ts            # dev only
+AWS_PROFILE=<your-profile> CANARY=10 npx tsx scripts/aws/deploy.ts  # 10 percent of global traffic
+AWS_PROFILE=<your-profile> PROMOTE=1 npx tsx scripts/aws/deploy.ts  # all global traffic
 ```
 
 I needed this sooner than I expected. The first version of the handling snapped the steering to full lock and moved the car exactly where its nose pointed, and it felt stiff. Version 2 ramps the steering like a wheel and lets the car slide. A recording only drives the same line on the physics it was made with, so every ghost from version 1 would wander off the track under version 2. The server keys each board by physics version (`pankow@v2`), and version 1 runs stay in the table under their old keys.

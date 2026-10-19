@@ -13,7 +13,7 @@ The whole backend is one [AWS Lambda web function](https://docs.aws.amazon.com/l
 | `client/` | React, Vite and three.js game client |
 | `server/` | Hono server: API, live leaderboard over Server-Sent Events, static file serving |
 | `shared/` | Track builder, physics and input codec that the client and the server both run |
-| `scripts/aws/` | `setup.sh`, `deploy.sh` and `teardown.sh` |
+| `scripts/aws/` | `setup.ts`, `deploy.ts` and `teardown.ts`, written with the AWS SDK for JavaScript |
 | `tests/` | Node.js test runner tests |
 
 ## Run it locally
@@ -47,13 +47,13 @@ npm run package   # build, then write dist/function.zip for Lambda
 You need:
 
 - an AWS account with permissions to create Lambda web functions, DynamoDB tables, S3 buckets and IAM roles
-- a version of the AWS CLI that includes the `aws lambda-web` commands
-- a named AWS CLI profile for that account
+- Node.js 24 and `npm install` run once (the scripts use the AWS SDK for JavaScript from the project's dev dependencies)
+- a named AWS CLI profile with credentials for that account, which the scripts read through `AWS_PROFILE`
 
 ### 1. Create the AWS resources once
 
 ```bash
-AWS_PROFILE=<your-profile> ./scripts/aws/setup.sh
+AWS_PROFILE=<your-profile> npx tsx scripts/aws/setup.ts
 ```
 
 This creates:
@@ -68,7 +68,7 @@ The script skips anything that already exists, so it's safe to run again.
 
 ```bash
 npm run package
-AWS_PROFILE=<your-profile> ./scripts/aws/deploy.sh
+AWS_PROFILE=<your-profile> npx tsx scripts/aws/deploy.ts
 ```
 
 The first run creates the web function with two endpoints and prints their domain names:
@@ -81,9 +81,9 @@ The first run creates the web function with two endpoints and prints their domai
 Every deploy creates a new immutable revision. The `dev` endpoint picks it up on its own. The `global` endpoint only moves when you ask:
 
 ```bash
-AWS_PROFILE=<your-profile> ./scripts/aws/deploy.sh            # dev only
-AWS_PROFILE=<your-profile> CANARY=10 ./scripts/aws/deploy.sh  # 10 percent of global traffic
-AWS_PROFILE=<your-profile> PROMOTE=1 ./scripts/aws/deploy.sh  # all global traffic
+AWS_PROFILE=<your-profile> npx tsx scripts/aws/deploy.ts            # dev only
+AWS_PROFILE=<your-profile> CANARY=10 npx tsx scripts/aws/deploy.ts  # 10 percent of global traffic
+AWS_PROFILE=<your-profile> PROMOTE=1 npx tsx scripts/aws/deploy.ts  # all global traffic
 ```
 
 Don't use `CANARY` for a physics change. Requests aren't pinned to a revision, so a page loaded from one revision can submit its run to the other, and the server refuses runs recorded with different physics.
@@ -96,18 +96,18 @@ All three scripts read these environment variables:
 |---|---|---|
 | `AWS_PROFILE` | none, required | all |
 | `HOME_REGION` | `eu-west-1` | all |
-| `REPLICAS` | `us-east-1 ap-northeast-1` | `setup.sh`, `teardown.sh` |
-| `REGIONS` | `eu-west-1 us-east-1 ap-northeast-1` | `deploy.sh` |
+| `REPLICAS` | `us-east-1 ap-northeast-1` | `setup.ts`, `teardown.ts` |
+| `REGIONS` | `HOME_REGION` plus `REPLICAS` | `deploy.ts` |
 | `FUNCTION_NAME` | `ghostline` | all |
 | `TABLE_NAME` | `ghostline-runs` | all |
 | `CODE_BUCKET` | `<function>-code-<account>-<home Region>` | all |
 
-If you change the Regions, keep `REGIONS` equal to `HOME_REGION` plus `REPLICAS`, so every Region the endpoint serves has a local table replica. Lambda Web Functions launched in five Regions, so check that yours are among them.
+If you set `REGIONS` yourself, keep it equal to `HOME_REGION` plus `REPLICAS`, so every Region the endpoint serves has a local table replica. Lambda Web Functions launched in five Regions, so check that yours are among them.
 
 ## Clean up
 
 ```bash
-AWS_PROFILE=<your-profile> ./scripts/aws/teardown.sh
+AWS_PROFILE=<your-profile> npx tsx scripts/aws/teardown.ts
 ```
 
 The script asks you to type the function name, then deletes both endpoints, the function, the table replicas and the table, the code bucket and the IAM role. It waits for each replica removal, so it takes a few minutes. It keeps the log groups under `/aws/lambda/web/`, so delete those in the Amazon CloudWatch console if you don't need them.

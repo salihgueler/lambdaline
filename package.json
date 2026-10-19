@@ -20,6 +20,10 @@
     "hono": "4.13.13"
   },
   "devDependencies": {
+    "@aws-sdk/client-iam": "3.1151.0",
+    "@aws-sdk/client-lambda-web": "3.1151.0",
+    "@aws-sdk/client-s3": "3.1151.0",
+    "@aws-sdk/client-sts": "3.1151.0",
     "@fontsource/ibm-plex-mono": "5.3.0",
     "@types/node": "24.19.2",
     "@types/react": "19.3.0",
