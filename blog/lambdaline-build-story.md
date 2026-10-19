@@ -1,8 +1,10 @@
-# How I built a game where you race yourself and others on Lambda Web Functions
+# How I built a game where you race yourself and others running on Lambda Web Functions
 
-I'd wanted to build a three.js game for years, so when AWS announced [AWS Lambda Web Functions](https://aws.amazon.com/blogs/aws/announcing-aws-lambda-web-functions-for-fast-consistent-web-app-performance-anywhere/), I built one where you race yourself and others. My game, LambdaLine, is a hover-car time trial in the browser. You race your own best run and other players' best runs, which the game replays as see-through cars next to yours. Racing games call these cars ghosts.
+In case you met me once, you know I am into gaming. I have been either building 2d games or text based games to showcase the cool stuff you can build on AWS. Recently I wanted to build a three.js game, so when AWS announced [AWS Lambda Web Functions](https://aws.amazon.com/blogs/aws/announcing-aws-lambda-web-functions-for-fast-consistent-web-app-performance-anywhere/), I thought “Why not build a racing game where you race yourself and others?” and built LambdaLine.
 
-There are three circuits. The Großer Preis von Pankow is a procedural track over rolling hills, Lambda-Ring traces the AWS Lambda λ, and S3 Bucket Speedway follows the Amazon Simple Storage Service (Amazon S3) bucket icon. [Play it here](https://wbbn17qdbf81f1zj.lambda-web.global.on.aws). A run takes under a minute and a half.
+LambdaLine, is a hover-car time trial game working fully in the browser. You race your own best run and other players' best runs, which the game replays as see-through cars next to yours. Racing games call these cars ghosts.
+
+There are three circuits. The Großer Preis von Pankow (inspired by my neighborhood) is a procedural track over rolling hills, Lambda-Ring traces the AWS Lambda λ, and S3 Bucket Speedway follows the Amazon Simple Storage Service (Amazon S3) bucket icon. [Play it here](https://wbbn17qdbf81f1zj.lambda-web.global.on.aws). A run takes under a minute and a half.
 
 {{HERO_GIF: 8 to 10 second clip of a race start with many ghosts selected, showing the cars fanning out of the grid. Alt text: "A LambdaLine race with translucent ghost cars spreading out from the start grid."}}
 
@@ -28,8 +30,6 @@ This game uses four parts of Web Functions:
 - streaming responses carry the board over Server-Sent Events (SSE)
 - a `dev` endpoint gets each new revision before the public game does
 
-The [developer guide](https://docs.aws.amazon.com/lambda/latest/dg/web-functions.html) covers the rest.
-
 ## How the pieces connect
 
 ![Architecture: the player's browser calls one global endpoint, which sends each request to the web function in Europe (Ireland), US East (N. Virginia) or Asia Pacific (Tokyo). Each function reads and writes its local DynamoDB replica, and a global table replicates runs between them.](images/architecture.png)
@@ -38,13 +38,13 @@ In each Region, the same function serves the game files and the API, and reads a
 
 ## How I built it
 
-Everything is TypeScript, about 5,000 lines. The client is React and Vite with three.js, the server is [Hono](https://hono.dev/), and a `shared/` folder holds the track builder and the physics that both sides run. Each part below links to its file, and [docs/how-it-works.md]({{REPO_URL}}/blob/main/docs/how-it-works.md) has the longer version with code.
+Everything is TypeScript (which is my favorite) the frontend is React and Vite with three.js, the server is [Hono](https://hono.dev/), and a `shared/` folder holds the track builder and the physics that both sides run. Each part below links to its file, and [docs/how-it-works.md]({{REPO_URL}}/blob/main/docs/how-it-works.md) has the longer version with code.
 
 ### The tracks are built from code
 
 Every track is a closed centerline that [`shared/circuits.ts`]({{REPO_URL}}/blob/main/shared/circuits.ts) builds when the game loads, so there's no track file to download or keep in sync. For the two logo circuits, I drew the outline on a grid and gave each corner a radius. Pankow comes from a generator with a fixed seed, and I kept the layout I liked by keeping the seed.
 
-The game ships no textures, 3D models or sound files. The sky and the ghost cars are GLSL shaders and the engine sound comes from the Web Audio API, so the whole client is 205 KB after Brotli compression. It plays with a keyboard, touch, a gamepad, or the Speedlink Competition Pro arcade stick I plugged in near the end.
+The game ships no textures, 3D models or sound files. The sky and the ghost cars are GLSL shaders and the engine sound comes from the Web Audio API, so the whole client is 205 KB after Brotli compression.
 
 ### A run is a recording of key presses
 
@@ -195,7 +195,7 @@ The following image shows a race in progress on Lambda-Ring.
 You need:
 
 - an AWS account with permissions to create Lambda web functions, DynamoDB tables, S3 buckets and AWS Identity and Access Management (IAM) roles
-- a version of the AWS Command Line Interface (AWS CLI) that includes the `aws lambda-web` commands
+- an AWS Command Line Interface (AWS CLI) profile with credentials for that account
 - Node.js 24, which is the runtime Lambda Web Functions use
 
 Clone the repository and run the game locally first. This starts the API and the Vite dev server on `http://127.0.0.1:5173`, with an in-memory store, so you don't need AWS access yet:
@@ -205,39 +205,85 @@ npm install
 npm run dev
 ```
 
-Then create the AWS resources once. The setup script creates an IAM role that can only write logs and read and write the table, a private versioned S3 bucket for deployment packages, and the `ghostline-runs` table with replicas in us-east-1 and ap-northeast-1. It's safe to run again.
+The deploy scripts are TypeScript too, written with the AWS SDK for JavaScript. Create the AWS resources once with [`scripts/aws/setup.ts`]({{REPO_URL}}/blob/main/scripts/aws/setup.ts). It creates an IAM role that can only write logs and read and write the table, a private versioned S3 bucket for deployment packages, and the `ghostline-runs` table with replicas in us-east-1 and ap-northeast-1. It's safe to run again.
 
 ```bash
-AWS_PROFILE=<your-profile> ./scripts/aws/setup.sh
+AWS_PROFILE=<your-profile> npx tsx scripts/aws/setup.ts
 ```
 
 Build the package and deploy it:
 
 ```bash
 npm run package
-AWS_PROFILE=<your-profile> ./scripts/aws/deploy.sh
+AWS_PROFILE=<your-profile> npx tsx scripts/aws/deploy.ts
 ```
 
-The first deploy creates the function with two endpoints and prints their domain names. `dev` lives in the home Region and follows every new revision. `global` is the one call that makes the game multi-Region:
+[`scripts/aws/deploy.ts`]({{REPO_URL}}/blob/main/scripts/aws/deploy.ts) uploads the package and describes a revision with the `@aws-sdk/client-lambda-web` client:
 
-```bash
-"${LW[@]}" create-web-function-endpoint --function-name "$NAME" --endpoint-name global \
-  --endpoint-type MultiRegion --regions $REGIONS --auth-type ApplicationManaged \
-  --revision-weights "[{\"revisionId\":\"$REV\",\"weight\":100}]" >/dev/null
+```ts
+const buildConfig: BuildConfig = {
+  codeConfig: { s3Object: { bucket: cfg.bucket, key, versionId } },
+  runtimeConfig: { runtime: 'nodejs24.x' },
+};
+const serviceConfig: ServiceConfig = {
+  executionRoleArn: cfg.roleArn,
+  timeoutSeconds: 300,
+  maxConcurrencyPerEnvironment: 96,
+  environmentVariables: { TABLE_NAME: cfg.table, LAMBDALINE_VERSION: version, NODE_OPTIONS: '--enable-source-maps' },
+  telemetryConfig: { loggingConfig: { applicationLogLevel: 'INFO', systemLogLevel: 'INFO' } },
+};
 ```
 
-`LW` is `aws lambda-web --region eu-west-1`, so you manage all three Regions from the home Region. `ApplicationManaged` means the endpoint is public and the app handles its own auth. I live in Berlin, but Europe (Frankfurt) isn't one of the five Regions where Web Functions launched, so Ireland is the home Region. The [README]({{REPO_URL}}#readme) lists the settings you can change.
+The build config says what to run and the service config says how to run it. `maxConcurrencyPerEnvironment` is how many requests one environment takes at once, and `timeoutSeconds` also caps every SSE stream. The bucket is versioned, so `versionId` pins the revision to this exact upload.
+
+On the first run, the script creates the function together with a `dev` endpoint:
+
+```ts
+const created = await lambdaWeb.send(
+  new CreateWebFunctionCommand({
+    functionName,
+    revisionConfig: { buildConfig, serviceConfig },
+    endpointConfig: { endpointName: 'dev', endpointType: 'HomeRegion', authType: 'ApplicationManaged', autoDeploymentMode: 'LatestRevision' },
+  }),
+);
+```
+
+`dev` lives in the home Region and follows every new revision on its own. `ApplicationManaged` means the endpoint is public and the app handles its own auth. Then one more call makes the game multi-Region:
+
+```ts
+await lambdaWeb.send(
+  new CreateWebFunctionEndpointCommand({
+    functionName,
+    endpointName: 'global',
+    endpointType: 'MultiRegion',
+    regions: cfg.regions,
+    authType: 'ApplicationManaged',
+    revisionWeights: [{ revisionId, weight: 100 }],
+  }),
+);
+```
+
+The client points at the home Region, so you manage all three Regions from there. I live in Berlin, but Europe (Frankfurt) isn't one of the five Regions where Web Functions launched, so Ireland is the home Region. The script prints both domain names when the endpoints are active, and the [README]({{REPO_URL}}#readme) lists the settings you can change.
 
 ## Ship a breaking change with revisions
 
 Within a day of putting the game online, six other drivers had posted times, and two of them had beaten mine on Pankow. By then I was already changing the physics. The first version snapped the steering to full lock and moved the car exactly where its nose pointed, and it felt stiff. Version 2 ramps the steering like a wheel and lets the car slide.
 
-A recording only drives the same line on the physics it was made with, so every version 1 ghost would wander off the track on version 2. The server keys each board by physics version (`pankow@v2`), and a tab still running the old build gets a `409` asking the player to reload. After the first deploy, `deploy.sh` only moves `dev`, and the global endpoint waits until you promote:
+A recording only drives the same line on the physics it was made with, so every version 1 ghost would wander off the track on version 2. The server keys each board by physics version (`pankow@v2`), and a tab still running the old build gets a `409` asking the player to reload. After the first deploy, `deploy.ts` only moves `dev`, and the global endpoint waits until you promote:
 
 ```bash
-AWS_PROFILE=<your-profile> ./scripts/aws/deploy.sh            # dev only
-AWS_PROFILE=<your-profile> PROMOTE=1 ./scripts/aws/deploy.sh  # all global traffic
+AWS_PROFILE=<your-profile> npx tsx scripts/aws/deploy.ts            # dev only
+AWS_PROFILE=<your-profile> PROMOTE=1 npx tsx scripts/aws/deploy.ts  # all global traffic
 ```
+
+Promoting is one weight change on the global endpoint:
+
+```ts
+const weights = nextWeights(global.revisionWeights ?? [], revisionId, move);
+await lambdaWeb.send(new UpdateWebFunctionEndpointCommand({ functionName, endpointName: 'global', revisionWeights: weights }));
+```
+
+With `PROMOTE=1`, the weights are `[{ revisionId, weight: 100 }]`.
 
 I raced version 2 on `dev` for about a day while the public game stayed on version 1, then promoted it, and every one of those times dropped off the public boards. They're still in the table under the old keys. The script also takes `CANARY=10` for a 10 percent split, but I don't use it for physics changes, because requests aren't pinned to a revision and a page loaded from one revision can submit its run to the other.
 
@@ -253,10 +299,10 @@ I raced version 2 on `dev` for about a day while the public game stayed on versi
 
 ## Clean up
 
-To avoid ongoing charges, run the teardown script from the repository root:
+To avoid ongoing charges, run the teardown script:
 
 ```bash
-AWS_PROFILE=<your-profile> ./scripts/aws/teardown.sh
+AWS_PROFILE=<your-profile> npx tsx scripts/aws/teardown.ts
 ```
 
 It asks you to type the function name, then deletes the endpoints, the function, the table and its replicas, the code bucket and the IAM role. It takes a few minutes because it waits for each replica removal. Delete the log groups under `/aws/lambda/web/` in the Amazon CloudWatch console if you don't need them.
