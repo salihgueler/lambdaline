@@ -49,6 +49,7 @@ You need:
 - an AWS account with permissions to create Lambda web functions, DynamoDB tables, S3 buckets and IAM roles
 - Node.js 24 and `npm install` run once (the scripts use the AWS SDK for JavaScript from the project's dev dependencies)
 - a named AWS CLI profile with credentials for that account, which the scripts read through `AWS_PROFILE`
+- Lambda Web Functions in your Regions. The scripts deploy to Europe (Ireland), US East (N. Virginia) and Asia Pacific (Tokyo) by default. Lambda Web Functions launched in those three plus US East (Ohio) and US West (Oregon), so pick from these five if you change them with the [settings](#settings) below.
 
 ### 1. Create the AWS resources once
 
@@ -58,9 +59,9 @@ AWS_PROFILE=<your-profile> npx tsx scripts/aws/setup.ts
 
 This creates:
 
-- an IAM role, `ghostline-web-role`, that can only write the function's logs and call `GetItem`, `PutItem` and `Query` on the table
+- an IAM role, `lambdaline-web-role`, that can only write the function's logs and call `GetItem`, `PutItem` and `Query` on the table
 - a private, versioned S3 bucket for deployment packages, readable only by Lambda for this function
-- the `ghostline-runs` DynamoDB table with on-demand capacity and replicas in the other Regions
+- the `lambdaline-runs` DynamoDB table with on-demand capacity and replicas in the other Regions
 
 The script skips anything that already exists, so it's safe to run again.
 
@@ -104,11 +105,11 @@ All three scripts read these environment variables:
 | `HOME_REGION` | `eu-west-1` | all |
 | `REPLICAS` | `us-east-1 ap-northeast-1` | `setup.ts`, `teardown.ts` |
 | `REGIONS` | `HOME_REGION` plus `REPLICAS` | `deploy.ts` |
-| `FUNCTION_NAME` | `ghostline` | all |
-| `TABLE_NAME` | `ghostline-runs` | all |
+| `FUNCTION_NAME` | `lambdaline` | all |
+| `TABLE_NAME` | `lambdaline-runs` | all |
 | `CODE_BUCKET` | `<function>-code-<account>-<home Region>` | all |
 
-If you set `REGIONS` yourself, keep it equal to `HOME_REGION` plus `REPLICAS`, so every Region the endpoint serves has a local table replica. Lambda Web Functions launched in five Regions, so check that yours are among them.
+If you set `REGIONS` yourself, keep it equal to `HOME_REGION` plus `REPLICAS`, so every Region the endpoint serves has a local table replica.
 
 ## Clean up
 
@@ -117,3 +118,7 @@ AWS_PROFILE=<your-profile> npx tsx scripts/aws/teardown.ts
 ```
 
 The script asks you to type the function name, then deletes both endpoints, the function, the table replicas and the table, the code bucket and the IAM role. It waits for each replica removal and for the table to be gone, so it takes a few minutes, and you can run `setup.ts` again straight after. Anything that's already gone is skipped, and any other error stops the script. It keeps the log groups under `/aws/lambda/web/`, so delete those in the Amazon CloudWatch console if you don't need them.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

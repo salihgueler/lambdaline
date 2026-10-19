@@ -251,7 +251,7 @@ Once an environment had warmed up, a full run took 1.2 to 2.1 ms to drive on Lam
 
 The following image shows a race in progress on Lambda-Ring.
 
-![A hover car racing on the Lambda-Ring circuit, with the lap timer, speed and minimap on screen.](../blog/images/race-lambda.png)
+![A hover car racing on the Lambda-Ring circuit, with the lap timer, speed and minimap on screen.](images/race-lambda.png)
 
 ## The leaderboard over Server-Sent Events
 
@@ -291,7 +291,7 @@ I tried to measure how many streams share one environment by opening 60 at once.
 
 - an IAM role that can only write logs and call `GetItem`, `PutItem` and `Query` on the table
 - a private, versioned S3 bucket for deployment packages, with a bucket policy that only allows Lambda to read objects for this function's revisions
-- the `ghostline-runs` DynamoDB table with on-demand capacity, plus replicas in us-east-1 and ap-northeast-1
+- the `lambdaline-runs` DynamoDB table with on-demand capacity, plus replicas in us-east-1 and ap-northeast-1
 
 `scripts/aws/deploy.ts` uses `@aws-sdk/client-lambda-web`. It uploads `dist/function.zip`, pins the S3 object version, and describes the revision:
 

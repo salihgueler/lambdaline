@@ -1,6 +1,7 @@
 {
   "name": "lambdaline",
   "version": "1.0.0",
+  "license": "MIT",
   "private": true,
   "description": "A time-trial racer with three circuits. You race the ghosts of the fastest players, and AWS Lambda Web Functions replays every run before it reaches the leaderboard.",
   "type": "module",

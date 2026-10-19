@@ -39,10 +39,8 @@ export async function loadConfig(): Promise<Config> {
   const homeRegion = env('HOME_REGION', 'eu-west-1');
   const replicas = list(env('REPLICAS', 'us-east-1 ap-northeast-1'));
   const regions = list(env('REGIONS', [homeRegion, ...replicas].join(' ')));
-  // The AWS resources keep their original "ghostline" names: renaming the
-  // function would mean a new global endpoint URL.
-  const name = env('FUNCTION_NAME', 'ghostline');
-  const table = env('TABLE_NAME', 'ghostline-runs');
+  const name = env('FUNCTION_NAME', 'lambdaline');
+  const table = env('TABLE_NAME', 'lambdaline-runs');
   const identity = await new STSClient({ region: homeRegion }).send(new GetCallerIdentityCommand({}));
   const account = required(identity.Account, 'account id');
   const role = `${name}-web-role`;
