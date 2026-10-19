@@ -4,7 +4,7 @@ If you've met me, you know I'm into gaming. I have been either building 2D games
 
 LambdaLine is a hover-car time trial game working fully in the browser. You race your own best run and other players' best runs, which the game replays as see-through cars next to yours. Racing games call these cars ghosts.
 
-There are three circuits. The Großer Preis von Pankow (inspired by my neighborhood) is a procedural track over rolling hills, Lambda-Ring traces the AWS Lambda λ, and S3 Bucket Speedway follows the Amazon Simple Storage Service (Amazon S3) bucket icon. [Play it here](https://wbbn17qdbf81f1zj.lambda-web.global.on.aws). A run takes under a minute and a half.
+There are three circuits. The Großer Preis von Pankow (inspired by my neighborhood) is a procedural track over rolling hills, Lambda-Ring traces the AWS Lambda λ, and S3 Bucket Speedway follows the Amazon Simple Storage Service (Amazon S3) bucket icon.
 
 {{HERO_GIF: 8 to 10 second clip of a race start with many ghosts selected, showing the cars fanning out of the grid. Alt text: "A LambdaLine race with translucent ghost cars spreading out from the start grid."}}
 
