@@ -38,7 +38,7 @@ In each Region, the same function serves the game files and the API, and reads a
 
 ## How I built it
 
-Everything is TypeScript (which is my favorite) the frontend is React and Vite with three.js, the server is [Hono](https://hono.dev/), and a `shared/` folder holds the track builder and the physics that both sides run. Each part below links to its file, and [docs/how-it-works.md]({{REPO_URL}}/blob/main/docs/how-it-works.md) has the longer version with code.
+Everything is TypeScript (my favorite). The frontend is React and Vite with three.js, the server is [Hono](https://hono.dev/), and a `shared/` folder holds the track builder and the physics that both sides run. Each part below links to its file, and [docs/how-it-works.md]({{REPO_URL}}/blob/main/docs/how-it-works.md) has the longer version with code.
 
 ### The tracks are built from code
 
