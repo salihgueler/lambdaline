@@ -1,0 +1,85 @@
+/**
+ * Paint jobs for your own car. Paint only: every livery drives the same
+ * physics, so a run replays the same way whatever car it was driven in.
+ * Ghosts keep their hologram colors.
+ */
+
+export interface Livery {
+  id: string;
+  name: string;
+  /** Hull, rear wing and nozzles. */
+  hull: number;
+  /** Light hulls look better with less metal. */
+  metalness: number;
+  /** Thruster pods and fins, left side then right side (left is +x on the car). */
+  pods: [number, number];
+  /** Light strips, flames and thruster trails, left then right. */
+  lights: [number, number];
+  /** Underglow. */
+  glow: number;
+}
+
+export const LIVERIES: readonly Livery[] = [
+  {
+    id: 'lambdaline',
+    name: 'LambdaLine',
+    hull: 0x1b1f2a,
+    metalness: 0.85,
+    pods: [0xff6a2b, 0xff6a2b],
+    lights: [0xff6a2b, 0xff6a2b],
+    glow: 0xff6a2b,
+  },
+  {
+    // The Kiro ghost: a white body with purple accents (Kiro purple #9046ff from kiro.dev).
+    id: 'kiro',
+    name: 'Kiro',
+    hull: 0xf2f0f7,
+    metalness: 0.3,
+    pods: [0x9046ff, 0x9046ff],
+    lights: [0xb88cff, 0xb88cff],
+    glow: 0x9046ff,
+  },
+  {
+    // Squid ink and smile orange.
+    id: 'aws',
+    name: 'AWS',
+    hull: 0x232f3e,
+    metalness: 0.75,
+    pods: [0xff9900, 0xff9900],
+    lights: [0xff9900, 0xff9900],
+    glow: 0xff9900,
+  },
+  {
+    // Il Tricolore: green on the left, white in the middle, red on the right,
+    // so it reads as the flag from the chase camera.
+    id: 'italia',
+    name: 'Italia',
+    hull: 0xf1f2f1,
+    metalness: 0.3,
+    pods: [0x009246, 0xce2b37],
+    lights: [0x00c45e, 0xff3b47],
+    glow: 0xf1f2f1,
+  },
+  {
+    // Codemotion's navy, orange and blue, taken from the Codemotion Milan site.
+    id: 'codemotion',
+    name: 'Codemotion Milan',
+    hull: 0x0e1e30,
+    metalness: 0.8,
+    pods: [0xff5c00, 0xff5c00],
+    lights: [0x0555fa, 0x0555fa],
+    glow: 0xff5c00,
+  },
+];
+
+export const DEFAULT_LIVERY = LIVERIES[0].id;
+
+export function liveryById(id: string | null | undefined): Livery {
+  return LIVERIES.find((l) => l.id === id) ?? LIVERIES[0];
+}
+
+/** The next or previous livery, wrapping around. */
+export function cycleLivery(id: string, by: 1 | -1): Livery {
+  const i = LIVERIES.findIndex((l) => l.id === id);
+  return LIVERIES[(i + by + LIVERIES.length) % LIVERIES.length];
+}

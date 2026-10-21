@@ -49,6 +49,8 @@ export interface SubmitResult {
   desync?: boolean;
 }
 
+export type BuilderIdStatus = 'valid' | 'invalid' | 'unknown';
+
 export interface WhoAmI {
   region: string;
   version: string;
@@ -65,7 +67,17 @@ async function getJson<T>(url: string): Promise<T> {
 }
 
 export const api = {
-  circuits: () => getJson<{ circuits: CircuitInfo[]; region: string }>('/api/circuits'),
+  circuits: () => getJson<{ circuits: CircuitInfo[]; region: string; builderIds?: boolean }>('/api/circuits'),
+  async builderId(alias: string, signal?: AbortSignal): Promise<BuilderIdStatus> {
+    const res = await fetch('/api/builder-id', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ alias }),
+      signal,
+    });
+    if (!res.ok) return 'unknown';
+    return ((await res.json()) as { status: BuilderIdStatus }).status;
+  },
   leaderboard: (circuit: string) => getJson<{ entries: Entry[]; region: string }>(`/api/leaderboard?circuit=${encodeURIComponent(circuit)}`),
   ghost: (circuit: string, entry: string) => getJson<Ghost>(`/api/ghost/${encodeURIComponent(circuit)}/${encodeURIComponent(entry)}`),
   async whoami(): Promise<WhoAmI & { rttMs: number }> {
@@ -115,6 +127,7 @@ const ID_KEY = 'lambdaline.player';
 const NAME_KEY = 'lambdaline.name';
 const MUTE_KEY = 'lambdaline.muted';
 const CIRCUIT_KEY = 'lambdaline.circuit';
+const CAR_KEY = 'lambdaline.car';
 // Keys from before the rename, read once so a returning player keeps their id and tag.
 const OLD_PREFIX = 'ghostline.';
 
@@ -152,6 +165,13 @@ export const local = {
   },
   setCircuit(id: string): void {
     localStorage.setItem(CIRCUIT_KEY, id);
+  },
+  /** The livery you picked. Paint only, so it is never sent to the server. */
+  car(): string | null {
+    return localStorage.getItem(CAR_KEY);
+  },
+  setCar(id: string): void {
+    localStorage.setItem(CAR_KEY, id);
   },
   // Your best is kept per physics version (an older run would not replay the
   // same way) and per driver tag, because each tag is its own board entry.

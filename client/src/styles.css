@@ -383,6 +383,61 @@ input:focus-visible {
   line-height: 1.6;
 }
 
+.car-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.car-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.car-name {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.liveries {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+
+.livery {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 0;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
+}
+
+.livery:hover {
+  border-color: var(--line-strong);
+}
+
+.livery.on {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+}
+
+.livery svg {
+  width: 100%;
+  max-width: 48px;
+  height: auto;
+}
+
 .ghostsel b {
   color: var(--ghost);
   font-weight: 500;

@@ -13,6 +13,8 @@ import { Sound } from './audio.ts';
 import { buildCar, type Car } from './car.ts';
 import { Sparks, Trail, buildPost, type Post } from './effects.ts';
 import { Controls, describePad, firstPad } from './input.ts';
+import type { Livery } from './liveries.ts';
+import { buildLandmark } from './landmarks.ts';
 import { COLORS, cssHex, ghostColors } from './palette.ts';
 import { nameTag } from './textures.ts';
 import { buildSky, buildTrack, surfaceAt, type World } from './world.ts';
@@ -129,6 +131,7 @@ export class Engine {
     private readonly canvas: HTMLCanvasElement,
     private readonly cb: EngineCallbacks,
     muted: boolean,
+    livery: Livery,
   ) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
@@ -154,9 +157,9 @@ export class Engine {
     this.sky = buildSky(this.scene, FOG);
     this.scene.add(this.sparks.points);
 
-    this.player = buildCar('player');
+    this.player = buildCar('player', COLORS.signal, livery);
     this.scene.add(this.player.root);
-    this.playerTrails = this.player.thrusters.map(() => new Trail(30, 0.11, COLORS.signal, 0.7));
+    this.playerTrails = trailsFor(this.player, livery);
     for (const t of this.playerTrails) this.scene.add(t.mesh);
 
     this.post = buildPost(this.renderer, this.scene, this.camera);
@@ -196,14 +199,16 @@ export class Engine {
   /** Controller buttons for the menus, sent as the same keys the keyboard uses. */
   private padMenu(now: number): void {
     const a = this.controls.menu();
-    if (!a.confirm && !a.back && !a.pause && !a.left && !a.right) return;
+    if (!a.confirm && !a.back && !a.pause && !a.left && !a.right && !a.up && !a.down) return;
     // A fire button still held from the finish line should not restart the race straight away.
     if (now - this.modeSince < 700) return;
-    const key = (code: string) => window.dispatchEvent(new KeyboardEvent('keydown', { code }));
+    const key = (code: string, shiftKey = false) => window.dispatchEvent(new KeyboardEvent('keydown', { code, shiftKey }));
     if (this.mode === 'attract') {
       if (a.confirm || a.pause) key('Enter');
       else if (a.left) key('BracketLeft');
       else if (a.right) key('BracketRight');
+      else if (a.down) key('KeyC');
+      else if (a.up) key('KeyC', true);
     } else if (this.mode === 'race' || this.mode === 'countdown') {
       if (a.pause) key('Escape');
     } else if (this.mode === 'paused') {
@@ -244,8 +249,27 @@ export class Engine {
     this.setMode(this.pausedFrom);
   }
 
+  /** Repaint your car. Paint only, so it changes nothing about how the car drives. */
+  setLivery(livery: Livery): void {
+    const visible = this.player.root.visible;
+    this.scene.remove(this.player.root);
+    disposeMaterials(this.player.root);
+    for (const t of this.playerTrails) {
+      this.scene.remove(t.mesh);
+      disposeTrail(t);
+    }
+    this.player = buildCar('player', COLORS.signal, livery);
+    this.player.root.visible = visible;
+    this.scene.add(this.player.root);
+    this.playerTrails = trailsFor(this.player, livery);
+    for (const t of this.playerTrails) {
+      t.mesh.visible = visible;
+      this.scene.add(t.mesh);
+    }
+  }
+
   /** Swap in a circuit. Ghosts belong to the old track, so they are dropped. */
-  setCircuit(track: Track, label: string): Track {
+  setCircuit(track: Track, label: string, circuitId: string): Track {
     if (this.world) {
       this.scene.remove(this.world.group);
       this.world.dispose();
@@ -253,6 +277,9 @@ export class Engine {
     this.setGhosts([]);
     this.track = track;
     this.world = buildTrack(track, label, FOG, FOG_DENSITY);
+    // Scenery only. It goes in the world group so it is freed with the circuit.
+    const landmark = buildLandmark(circuitId, track);
+    if (landmark) this.world.group.add(landmark);
     this.scene.add(this.world.group);
     this.state = initialState(track);
     this.prev = cloneState(this.state);
@@ -695,13 +722,26 @@ function tickAtProgress(curve: Float32Array, progress: number): number {
  * trail buffer belong to this ghost only.
  */
 function disposeGhost(g: GhostRunner): void {
-  g.car.root.traverse((o) => {
+  disposeMaterials(g.car.root);
+  g.tag.material.map?.dispose();
+  g.tag.material.dispose();
+  disposeTrail(g.trail);
+}
+
+function disposeMaterials(root: THREE.Object3D): void {
+  root.traverse((o) => {
     const m = (o as THREE.Mesh).material;
     if (Array.isArray(m)) m.forEach((x) => x.dispose());
     else m?.dispose();
   });
-  g.tag.material.map?.dispose();
-  g.tag.material.dispose();
-  g.trail.mesh.geometry.dispose();
-  (g.trail.mesh.material as THREE.Material).dispose();
+}
+
+function disposeTrail(t: Trail): void {
+  t.mesh.geometry.dispose();
+  (t.mesh.material as THREE.Material).dispose();
+}
+
+/** One trail per thruster, in that side's light color. */
+function trailsFor(car: Car, livery: Livery): Trail[] {
+  return car.thrusters.map((_, i) => new Trail(30, 0.11, livery.lights[i % 2], 0.7));
 }

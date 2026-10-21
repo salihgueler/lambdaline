@@ -7,6 +7,7 @@
 import { serve } from '@hono/node-server';
 import { join } from 'node:path';
 import { createApp } from './app.ts';
+import { builderIdChecker } from './builder-id.ts';
 import { MemoryStore, type RunStore } from './store.ts';
 import { mountStatic } from './static.ts';
 
@@ -22,7 +23,10 @@ async function makeStore(): Promise<RunStore> {
 }
 
 const store = await makeStore();
-const { app } = createApp({ store, region, version });
+// Driver tags must be builder.aws.com aliases. REQUIRE_BUILDER_ID=0 turns that off,
+// for example to race offline.
+const builderIds = process.env.REQUIRE_BUILDER_ID === '0' ? undefined : builderIdChecker();
+const { app } = createApp({ store, region, version, builderIds });
 const files = await mountStatic(app, process.env.LAMBDALINE_STATIC_DIR ?? join(import.meta.dirname, 'client'));
 
 // Bind exactly what Lambda gives us. The fallback is loopback for local runs.

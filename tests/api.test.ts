@@ -122,12 +122,12 @@ test('live stream says hello and pushes a new run', async () => {
   await reader.cancel();
 });
 
-test('the circuit list has all three circuits with their Pacer times', async () => {
+test('the circuit list has all four circuits with their Pacer times', async () => {
   const { app } = setup();
   const body = (await (await app.request('/api/circuits')).json()) as { circuits: Array<{ id: string; pacerTicks: number; length: number }> };
   assert.deepEqual(
     body.circuits.map((c) => c.id),
-    ['pankow', 'lambda', 'bucket'],
+    ['pankow', 'lambda', 'bucket', 'duomo'],
   );
   for (const c of body.circuits) assert.ok(c.pacerTicks > 0 && c.length > 900, c.id);
 });

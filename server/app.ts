@@ -10,6 +10,7 @@ import { CIRCUITS, DEFAULT_CIRCUIT, circuitById } from '../shared/circuits.ts';
 import { SIM_VERSION, replay } from '../shared/sim.ts';
 import { ENTRY_RE, NAME_RE, entryId, nameKey } from '../shared/entry.ts';
 import type { Track } from '../shared/track.ts';
+import { normalizeBuilderId, type BuilderIdChecker } from './builder-id.ts';
 import { LiveHub } from './live.ts';
 import type { LeaderboardEntry, RunStore } from './store.ts';
 
@@ -28,10 +29,12 @@ export interface AppOptions {
   version: string;
   now?: () => number;
   liveIntervalMs?: number;
+  /** When set, driver tags must be builder.aws.com aliases. */
+  builderIds?: BuilderIdChecker;
 }
 
 export function createApp(opts: AppOptions) {
-  const { store, region, version } = opts;
+  const { store, region, version, builderIds } = opts;
   const now = opts.now ?? Date.now;
   const startedAt = now();
   let requestsServed = 0;
@@ -107,7 +110,41 @@ export function createApp(opts: AppOptions) {
     return { id: def.id, number: def.number, name: def.name, short: def.short, blurb: def.blurb, length: Math.round(track.length), pads: track.pads.length, pacerTicks: pacer.ticks };
   };
 
-  app.get('/api/circuits', (c) => c.json({ circuits: CIRCUITS.map((d) => info(d.id)), sim: SIM_VERSION, region }));
+  app.get('/api/circuits', (c) => c.json({ circuits: CIRCUITS.map((d) => info(d.id)), sim: SIM_VERSION, region, builderIds: builderIds !== undefined }));
+
+  /** Whether a tag is a builder.aws.com alias, so the entry form can say so while you type. */
+  // Each lookup can reach builder.aws.com, so one address gets 20 a minute per
+  // environment. That is plenty for typing (the form waits for a pause) and
+  // stops the route being used to sweep through aliases.
+  const lookups = new Map<string, { count: number; resetAt: number }>();
+  const limited = (who: string): boolean => {
+    const t = now();
+    if (lookups.size > 10000) for (const [k, v] of lookups) if (v.resetAt <= t) lookups.delete(k);
+    const slot = lookups.get(who);
+    if (!slot || slot.resetAt <= t) {
+      lookups.set(who, { count: 1, resetAt: t + 60_000 });
+      return false;
+    }
+    slot.count++;
+    return slot.count > 20;
+  };
+  app.post('/api/builder-id', bodyLimit({ maxSize: 1024, onError: (c) => c.json({ error: 'too large' }, 413) }), async (c) => {
+    // Lambda's front door sets x-forwarded-for. Without it there is no address
+    // to count, and one shared bucket would lock everyone out at once.
+    const who = (c.req.header('x-forwarded-for') ?? '').split(',')[0].trim();
+    if (builderIds && who && limited(who)) return c.json({ error: 'too many lookups, try again in a minute' }, 429);
+    let body: { alias?: unknown };
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'invalid json' }, 400);
+    }
+    const raw = typeof body.alias === 'string' ? body.alias : '';
+    if (!builderIds) return c.json({ enabled: false, status: 'valid', alias: raw.trim() });
+    const alias = normalizeBuilderId(raw);
+    if (!alias) return c.json({ enabled: true, status: 'invalid', alias: null });
+    return c.json({ enabled: true, status: await builderIds.check(alias), alias });
+  });
 
   app.get('/api/circuit', (c) => {
     const id = c.req.query('circuit') ?? DEFAULT_CIRCUIT;
@@ -146,11 +183,19 @@ export function createApp(opts: AppOptions) {
     }
     const id = typeof body.circuit === 'string' ? body.circuit : '';
     const playerId = typeof body.playerId === 'string' ? body.playerId : '';
-    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    let name = typeof body.name === 'string' ? body.name.trim() : '';
     if (!known(id)) return c.json({ error: 'unknown circuit' }, 400);
     // A browser still running an older build drives older physics. Its run cannot replay here.
     if (body.sim !== undefined && body.sim !== SIM_VERSION) return c.json({ error: 'the game was updated, reload the page to race on the new physics' }, 409);
     if (!ID_RE.test(playerId) || playerId === PACER_ID) return c.json({ error: 'bad player id' }, 400);
+    if (builderIds) {
+      const alias = normalizeBuilderId(name);
+      if (!alias) return c.json({ error: 'use your builder.aws.com alias as your driver tag' }, 400);
+      // If builder.aws.com cannot be reached the run still counts, as in the
+      // Kiro Coding Quest sign-up: an outage should not cost anyone a lap.
+      if ((await builderIds.check(alias)) === 'invalid') return c.json({ error: `${alias} is not an alias on builder.aws.com` }, 400);
+      name = alias;
+    }
     if (!NAME_RE.test(name)) return c.json({ error: 'name must be 2-16 letters, digits, spaces, dots, dashes or underscores' }, 400);
     const inputs = typeof body.inputs === 'string' ? decodeInputs(body.inputs) : null;
     if (!inputs) return c.json({ error: 'malformed input log' }, 400);

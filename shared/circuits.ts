@@ -63,6 +63,28 @@ const BUCKET = fromScreen(
 );
 const BUCKET_RADII = [48, 400, 48, 64, 400, 64];
 
+// The front of the Duomo di Milano: the outer spires, the gable shoulders and
+// the tall middle spire for the Madonnina. Each spire tip is a hairpin.
+const DUOMO = fromScreen(
+  [
+    [0, 300], // base, left
+    [0, 130], // left wall top
+    [65, -70], // left spire tip
+    [130, 130], // left spire foot
+    [200, 165], // left roof, low point
+    [255, 60], // left gable shoulder
+    [310, -90], // middle spire tip, the Madonnina
+    [365, 60], // right gable shoulder
+    [420, 165], // right roof, low point
+    [490, 130], // right spire foot
+    [555, -70], // right spire tip
+    [620, 130], // right wall top
+    [620, 300], // base, right
+  ],
+  0.66,
+);
+const DUOMO_RADII = [40, 22, 20, 22, 24, 26, 20, 26, 24, 22, 20, 22, 40];
+
 export const CIRCUITS: readonly CircuitDef[] = [
   {
     id: 'pankow',
@@ -88,6 +110,15 @@ export const CIRCUITS: readonly CircuitDef[] = [
     short: 'S3 Bucket',
     blurb: 'The Amazon S3 bucket. Long straights, flat out.',
     build: () => shapedTrack(0x53b0c4e7, BUCKET, BUCKET_RADII, 5, 0.4),
+  },
+  {
+    id: 'duomo',
+    number: 4,
+    name: 'Gran Premio del Duomo',
+    short: 'Duomo',
+    blurb: 'The front of the Duomo di Milano, with a hairpin at the top of every spire.',
+    // The grid sits in the middle of the long straight along the base.
+    build: () => shapedTrack(0xd0040, DUOMO, DUOMO_RADII, 12, 0.5),
   },
 ];
 

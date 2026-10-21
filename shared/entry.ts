@@ -14,6 +14,16 @@ export function nameKey(name: string): string {
   return name.trim().toLowerCase();
 }
 
+/** builder.aws.com aliases are lower-case letters and digits. The length cap is
+ *  the board's own tag limit. */
+export const BUILDER_ID_RE = /^[a-z0-9]{2,16}$/;
+
+/** "@SalihGueler " becomes "salihgueler". Returns null when it cannot be an alias. */
+export function normalizeBuilderId(raw: string): string | null {
+  const alias = raw.trim().replace(/^@/, '').toLowerCase();
+  return BUILDER_ID_RE.test(alias) ? alias : null;
+}
+
 export function entryId(playerId: string, name: string): string {
   return `${playerId}~${nameKey(name)}`;
 }

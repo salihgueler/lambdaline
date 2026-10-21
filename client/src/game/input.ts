@@ -46,6 +46,8 @@ export interface PadActions {
   pause: boolean;
   left: boolean;
   right: boolean;
+  up: boolean;
+  down: boolean;
 }
 
 export interface PadInfo {
@@ -146,18 +148,21 @@ export class Controls {
 
   /** Menu buttons that went down since the last call. Call once per frame. */
   menu(): PadActions {
-    const out: PadActions = { confirm: false, back: false, pause: false, left: false, right: false };
+    const out: PadActions = { confirm: false, back: false, pause: false, left: false, right: false, up: false, down: false };
     for (const pad of navigator.getGamepads?.() ?? []) {
       if (!pad?.connected) continue;
       // Standard: A confirms, Back/View goes back, Start pauses. Arcade stick: fire 1, button 3, button 4.
       const std = pad.mapping === 'standard';
       const steer = this.padBits(pad);
+      const vertical = this.vertical(pad);
       const held =
         (pressed(pad, 0) ? 1 : 0) |
         (pressed(pad, std ? 8 : 2) ? 2 : 0) |
         (pressed(pad, std ? 9 : 3) ? 4 : 0) |
         (steer & INPUT_LEFT ? 8 : 0) |
-        (steer & INPUT_RIGHT ? 16 : 0);
+        (steer & INPUT_RIGHT ? 16 : 0) |
+        (vertical < 0 ? 32 : 0) |
+        (vertical > 0 ? 64 : 0);
       const down = held & ~(this.lastMenu.get(pad.index) ?? 0);
       this.lastMenu.set(pad.index, held);
       out.confirm ||= (down & 1) !== 0;
@@ -165,8 +170,32 @@ export class Controls {
       out.pause ||= (down & 4) !== 0;
       out.left ||= (down & 8) !== 0;
       out.right ||= (down & 16) !== 0;
+      out.up ||= (down & 32) !== 0;
+      out.down ||= (down & 64) !== 0;
     }
     return out;
+  }
+
+  /**
+   * Stick or d-pad up (-1) or down (1) for the menus. Read apart from the
+   * driving bits, because A and fire 1 also mean throttle there.
+   */
+  private vertical(pad: Gamepad): number {
+    const hats = this.hats(pad);
+    let v = 0;
+    for (const i of hats) {
+      const b = hatBits(pad.axes[i]);
+      if (b & INPUT_UP) v = -1;
+      if (b & INPUT_DOWN) v = 1;
+    }
+    const y = hats.has(1) ? 0 : (pad.axes[1] ?? 0);
+    if (y < -STICK_PEDAL) v = -1;
+    if (y > STICK_PEDAL) v = 1;
+    if (pad.mapping === 'standard') {
+      if (pressed(pad, 12)) v = -1;
+      if (pressed(pad, 13)) v = 1;
+    }
+    return v;
   }
 
   private hats(pad: Gamepad): Set<number> {

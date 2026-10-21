@@ -35,6 +35,13 @@ test('Pankow is the layout first raced on 2026-10-14', () => {
   assert.equal(Math.round(t.length), 1292);
 });
 
+test('the Duomo layout is pinned, so its board stays valid', () => {
+  // Changing the outline would make every stored Duomo run replay differently.
+  const t = circuitById('duomo')!.build();
+  assert.equal(t.n, 700);
+  assert.equal(Math.round(t.length), 1401);
+});
+
 test('steering ramps like a wheel instead of snapping to full lock', () => {
   const t = pankow();
   const s = initialState(t);
