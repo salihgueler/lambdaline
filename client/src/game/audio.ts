@@ -7,6 +7,7 @@ export class Sound {
   private master: GainNode | null = null;
   private engine: { a: OscillatorNode; b: OscillatorNode; filter: BiquadFilterNode; gain: GainNode } | null = null;
   private scrape: { gain: GainNode; filter: BiquadFilterNode } | null = null;
+  private echo: GainNode | null = null;
   private muted = false;
 
   constructor(muted: boolean) {
@@ -44,6 +45,18 @@ export class Sound {
     a.start();
     b.start();
     this.engine = { a, b, filter, gain };
+
+    // Echo under the Galleria's vault: a short feedback delay on the engine, off until you are inside.
+    const delay = ctx.createDelay(0.5);
+    delay.delayTime.value = 0.11;
+    const feedback = ctx.createGain();
+    feedback.gain.value = 0.42;
+    const wet = ctx.createGain();
+    wet.gain.value = 0;
+    gain.connect(delay);
+    delay.connect(feedback).connect(delay);
+    delay.connect(wet).connect(master);
+    this.echo = wet;
 
     const noise = ctx.createBufferSource();
     noise.buffer = this.noiseBuffer(2);
@@ -101,6 +114,30 @@ export class Sound {
 
   chord(freqs: number[], spacing = 0.07): void {
     freqs.forEach((f, i) => setTimeout(() => this.blip(f, 0.35, 'triangle', 0.1), i * spacing * 1000));
+  }
+
+  /** Turn the vault echo on or off. */
+  tunnel(on: boolean): void {
+    if (this.echo && this.ctx) this.echo.gain.setTargetAtTime(on ? 0.7 : 0, this.ctx.currentTime, on ? 0.08 : 0.25);
+  }
+
+  /** Entering the Galleria: a rising fifth over a soft low swell. */
+  sting(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    const t = ctx.currentTime;
+    const swell = ctx.createOscillator();
+    swell.type = 'sine';
+    swell.frequency.setValueAtTime(70, t);
+    swell.frequency.exponentialRampToValueAtTime(110, t + 0.6);
+    const sg = ctx.createGain();
+    sg.gain.setValueAtTime(0.0001, t);
+    sg.gain.exponentialRampToValueAtTime(0.25, t + 0.12);
+    sg.gain.exponentialRampToValueAtTime(0.0001, t + 0.9);
+    swell.connect(sg).connect(this.master);
+    swell.start(t);
+    swell.stop(t + 1);
+    this.chord([587, 880, 1175], 0.06);
   }
 
   whoosh(): void {

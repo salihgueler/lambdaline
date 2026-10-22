@@ -31,6 +31,8 @@ export interface Ghost {
   lapTicks: number[];
   inputs: string;
   region: string;
+  /** The car the run was driven in, when the client sent one. */
+  car?: string;
 }
 
 export interface SubmitResult {
@@ -85,7 +87,7 @@ export const api = {
     const w = await getJson<WhoAmI>('/api/whoami');
     return { ...w, rttMs: Math.round(performance.now() - t0) };
   },
-  async submit(body: { circuit: string; playerId: string; name: string; inputs: string; claimedTicks: number }): Promise<SubmitResult> {
+  async submit(body: { circuit: string; playerId: string; name: string; inputs: string; claimedTicks: number; car?: string }): Promise<SubmitResult> {
     const res = await fetch('/api/runs', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -166,7 +168,7 @@ export const local = {
   setCircuit(id: string): void {
     localStorage.setItem(CIRCUIT_KEY, id);
   },
-  /** The livery you picked. Paint only, so it is never sent to the server. */
+  /** The car you picked. It is sent with each run so your ghost shows it. */
   car(): string | null {
     return localStorage.getItem(CAR_KEY);
   },

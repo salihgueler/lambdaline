@@ -1,4 +1,5 @@
 /** Storage for verified runs. One best run per board entry (player + driver tag). */
+import type { CarId } from '../shared/cars.ts';
 
 export interface StoredRun {
   circuit: string;
@@ -12,6 +13,8 @@ export interface StoredRun {
   inputs: string;
   region: string;
   createdAt: number;
+  /** The car it was driven in. Paint only; older runs have none. */
+  car?: CarId;
 }
 
 export interface LeaderboardEntry {

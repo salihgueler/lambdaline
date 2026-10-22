@@ -46,6 +46,7 @@ const CROSSING_Z = (NAVE_END + TRANSEPT_END) / 2;
 
 interface DuomoMaterials {
   marble: THREE.MeshStandardMaterial;
+  neon: THREE.LineBasicMaterial;
   bronze: THREE.MeshStandardMaterial;
   glass: THREE.MeshBasicMaterial;
   gold: THREE.MeshStandardMaterial;
@@ -60,10 +61,11 @@ interface DuomoMaterials {
 let mats: DuomoMaterials | null = null;
 function materials(): DuomoMaterials {
   mats ??= {
-    // Candoglia marble, pale pink-white, floodlit from below as it is at night.
-    // Kept under the bloom threshold (0.78) up close, so the carving stays
-    // readable and only the windows and the gold glow.
-    marble: new THREE.MeshStandardMaterial({ color: 0xd6cbbf, roughness: 0.8, metalness: 0, emissive: 0x43362c, emissiveIntensity: 0.5 }),
+    // Candoglia marble at night: darker than by day, outlined in the same neon
+    // as the road so it belongs to this world. The surfaces stay under the
+    // bloom threshold (0.78); the neon, the windows and the gold glow.
+    marble: new THREE.MeshStandardMaterial({ color: 0x8a8090, roughness: 0.8, metalness: 0, emissive: 0x1f1826, emissiveIntensity: 0.6 }),
+    neon: new THREE.LineBasicMaterial({ color: new THREE.Color(COLORS.ghost).multiplyScalar(1.05), toneMapped: false, transparent: true, opacity: 0.9 }),
     bronze: new THREE.MeshStandardMaterial({ color: 0x3a2a1c, roughness: 0.45, metalness: 0.8 }),
     glass: new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffb35c).multiplyScalar(1.5), toneMapped: false }),
     gold: new THREE.MeshStandardMaterial({ color: 0xffc94a, roughness: 0.3, metalness: 0.9, emissive: 0xffa31a, emissiveIntensity: 1.6 }),
@@ -266,19 +268,30 @@ export function buildDuomoModel(): THREE.Group {
   }
   glass.push(new THREE.ShapeGeometry(archShape(7, 14)).translate(0, 22, zFront + 0.06));
 
-  group.add(new THREE.Mesh(merge(marble), m.marble));
+  const body = merge(marble);
+  group.add(new THREE.Mesh(body, m.marble));
   group.add(new THREE.Mesh(merge(bronze), m.bronze));
   group.add(new THREE.Mesh(merge(glass), m.glass));
 
   // The guglie, one instanced mesh. The six facade buttresses get the biggest ones.
   const spots = pinnacleSpots();
   for (const x of buttresses) spots.push({ x, y: facadeTop(x) + 2, z: FACADE_DEPTH + 1.2, s: 1.5 });
-  const pinnacles = new THREE.InstancedMesh(pinnacleGeometry(), m.marble, spots.length);
+  const pinGeo = pinnacleGeometry();
+  const pinnacles = new THREE.InstancedMesh(pinGeo, m.marble, spots.length);
   const mat = new THREE.Matrix4();
   spots.forEach((p, i) => pinnacles.setMatrixAt(i, mat.makeScale(p.s, p.s, p.s).setPosition(p.x, p.y, p.z)));
   pinnacles.computeBoundingSphere();
   pinnacles.computeBoundingBox();
   group.add(pinnacles);
+
+  // Neon outlines: the roof lines, gable, buttresses and every guglia.
+  const pinEdges = new THREE.EdgesGeometry(pinGeo, 30);
+  const outlines: THREE.BufferGeometry[] = [new THREE.EdgesGeometry(body, 30)];
+  for (const p of spots) outlines.push(pinEdges.clone().applyMatrix4(mat.makeScale(p.s, p.s, p.s).setPosition(p.x, p.y, p.z)));
+  pinEdges.dispose();
+  const neon = new THREE.LineSegments(merge(outlines), m.neon);
+  neon.name = 'duomo-neon';
+  group.add(neon);
 
   // The Madonnina: gilded, 4.2 m, on top of the main spire.
   const madonnina = new THREE.Mesh(

@@ -53,6 +53,7 @@ interface MilanMaterials {
   stone: THREE.MeshStandardMaterial;
   iron: THREE.MeshStandardMaterial;
   ironLine: THREE.LineBasicMaterial;
+  neon: THREE.MeshBasicMaterial;
   glass: THREE.MeshStandardMaterial;
   shop: THREE.MeshBasicMaterial;
   windows: THREE.MeshBasicMaterial;
@@ -68,11 +69,13 @@ interface MilanMaterials {
 let mats: MilanMaterials | null = null;
 function materials(): MilanMaterials {
   mats ??= {
-    // Lit from the shop fronts below. Every color here stays under the bloom
-    // threshold (0.78), so only the road's own lights flare.
-    stone: new THREE.MeshStandardMaterial({ color: 0xa8957a, roughness: 0.85, metalness: 0, emissive: 0x3a2a1a, emissiveIntensity: 0.35 }),
-    iron: new THREE.MeshStandardMaterial({ color: 0x1e2228, roughness: 0.5, metalness: 0.6 }),
-    ironLine: new THREE.LineBasicMaterial({ color: 0x2a2f38 }),
+    // Dark stone with neon roof lines, in the same style as the road: the
+    // shop fronts and windows are the light. Every surface color here stays
+    // under the bloom threshold (0.78); only the neon and the stripe flare.
+    stone: new THREE.MeshStandardMaterial({ color: 0x4d4654, roughness: 0.85, metalness: 0.05, emissive: 0x1c1524, emissiveIntensity: 0.6 }),
+    iron: new THREE.MeshStandardMaterial({ color: 0x0f1a22, roughness: 0.5, metalness: 0.6, emissive: 0x3fd8ff, emissiveIntensity: 0.85 }),
+    ironLine: new THREE.LineBasicMaterial({ color: new THREE.Color(COLORS.ghost).multiplyScalar(1.1), toneMapped: false }),
+    neon: new THREE.MeshBasicMaterial({ color: new THREE.Color(COLORS.ghost).multiplyScalar(1.25), toneMapped: false }),
     glass: new THREE.MeshStandardMaterial({
       color: 0x8fa9bf,
       roughness: 0.1,
@@ -105,24 +108,31 @@ function materials(): MilanMaterials {
   return mats;
 }
 
-/** A tile of office windows, some lit. Built from bytes so it also loads in Node. */
+/**
+ * A tile of office windows, some lit. Built from bytes so it also loads in Node.
+ * Four wide window bands across and eight floors up: dots a few pixels across
+ * shimmered at 400 m, wide bands average out cleanly in the mipmaps.
+ */
 function windowTexture(): THREE.DataTexture {
-  const size = 32;
-  const cells = 8;
-  const px = size / cells;
+  const size = 64;
+  const cols = 4;
+  const rows = 8;
+  const cw = size / cols;
+  const ch = size / rows;
   const data = new Uint8Array(size * size * 4);
   let seed = 7;
   const rnd = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let cy = 0; cy < cells; cy++) {
-    for (let cx = 0; cx < cells; cx++) {
-      const lit = rnd() < 0.55;
+  for (let cy = 0; cy < rows; cy++) {
+    for (let cx = 0; cx < cols; cx++) {
+      const lit = rnd() < 0.5;
       const warm = rnd();
-      for (let y = 1; y < px - 1; y++) {
-        for (let x = 1; x < px - 1; x++) {
-          const i = ((cy * px + y) * size + cx * px + x) * 4;
-          data[i] = lit ? 255 : 18;
-          data[i + 1] = lit ? 196 + Math.round(warm * 40) : 20;
-          data[i + 2] = lit ? 130 + Math.round(warm * 80) : 28;
+      for (let y = 2; y < ch - 2; y++) {
+        for (let x = 1; x < cw - 1; x++) {
+          const i = ((cy * ch + y) * size + cx * cw + x) * 4;
+          // Unlit windows stay a little above black so the bands do not flicker on and off.
+          data[i] = lit ? 235 : 34;
+          data[i + 1] = lit ? 180 + Math.round(warm * 40) : 36;
+          data[i + 2] = lit ? 120 + Math.round(warm * 70) : 48;
           data[i + 3] = 255;
         }
       }
@@ -133,6 +143,7 @@ function windowTexture(): THREE.DataTexture {
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.generateMipmaps = true;
+  tex.anisotropy = 8;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
@@ -208,10 +219,16 @@ function arcadeSlice(parts: Parts, m: THREE.Matrix4, len: number, beat: number):
     parts.add(k.stone, box(2.4, 1, d, side * (half - 0.6), spring - 1, 0), m); // cornice
     parts.add(k.stone, box(3, 0.6, d, side * (half + 1.5), spring, 0), m); // roof walk
     parts.add(k.stripe, box(0.4, 0.25, d, side * (half + WALL + 0.2), -SKIRT, 0), m);
+    // Neon along the cornice inside and along the roof line outside.
+    parts.add(k.neon, box(0.2, 0.2, d, side * (half - 1.85), spring - 1.1, 0), m);
+    parts.add(k.neon, box(0.2, 0.2, d, side * (half + 3.05), spring + 0.6, 0), m);
     if (beat % 3 !== 2) parts.add(k.shop, box(0.3, 5, d, side * (half - 0.15), 0.8, 0), m);
     if (beat % 2 === 0) {
       parts.add(k.windows, box(0.3, 3, d, side * (half - 0.15), 10, 0), m);
       parts.add(k.windows, box(0.3, 3, d, side * (half - 0.15), 16, 0), m);
+      // Lit windows on the outside too, so it reads as a building from the track.
+      parts.add(k.windows, box(0.2, 3, d * 0.6, side * (half + WALL + 0.05), 10, 0), m);
+      parts.add(k.windows, box(0.2, 3, d * 0.6, side * (half + WALL + 0.05), 16, 0), m);
     }
   }
   parts.add(k.floor, box(GALLERIA.armWidth, 0.4, d, 0, -0.9, 0), m);
@@ -257,6 +274,7 @@ function octagon(parts: Parts, m: THREE.Matrix4): THREE.BufferGeometry {
       parts.add(k.stone, box(side, 1, 2.4, 0, GALLERIA.vaultSpring - 1, a - 0.6), turn);
     }
     parts.add(k.stone, box(side + 1, 1.2, 3, 0, DRUM_TOP, a + 0.5), turn); // drum cornice
+    parts.add(k.neon, box(side + 1.2, 0.25, 0.25, 0, DRUM_TOP + 1.25, a + 2.05), turn); // neon ring round the drum
   }
   // Floor 4 m under the road's height at the center, below the road where it slopes.
   parts.add(k.floor, new THREE.CylinderGeometry(r, r, 0.4, 8).rotateY(Math.PI / 8).translate(0, -4, 0), m);
@@ -341,14 +359,21 @@ export function placeGalleria(track: Track): THREE.Group {
     const step = n + 1 < arm.length ? Math.hypot(track.x[arm[n + 1]] - track.x[i], track.z[arm[n + 1]] - track.z[i]) : 2;
     arcadeSlice(parts, frameAt(track, i, true), step, n);
   });
-  for (const i of [arm[0], arm[arm.length - 1]]) parts.add(k.stone, endFacade(), frameAt(track, i));
+  const edges: THREE.BufferGeometry[] = [];
+  for (const i of [arm[0], arm[arm.length - 1]]) {
+    parts.add(k.stone, endFacade(), frameAt(track, i));
+    // The arch and the front's outline in neon, so you see the entrance coming.
+    const face = endFacade();
+    edges.push(new THREE.EdgesGeometry(face, 20).applyMatrix4(frameAt(track, i).multiply(new THREE.Matrix4().makeTranslation(0, 0, 0.05))));
+    face.dispose();
+  }
   const ribs = octagon(octParts, frameAt(track, center));
 
   const root = new THREE.Group();
   root.name = 'galleria-vittorio-emanuele-ii';
   const oct = octParts.meshes('galleria-octagon');
   oct.add(new THREE.LineSegments(ribs, k.ironLine));
-  root.add(parts.meshes('galleria-arm'), oct);
+  root.add(parts.meshes('galleria-arm'), oct, new THREE.LineSegments(merge(edges), k.ironLine));
   return root;
 }
 

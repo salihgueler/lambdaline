@@ -15,6 +15,9 @@ import { Sparks, Trail, buildPost, type Post } from './effects.ts';
 import { Controls, describePad, firstPad } from './input.ts';
 import type { Livery } from './liveries.ts';
 import { buildLandmark } from './landmarks.ts';
+import { liveryById } from './liveries.ts';
+import { galleriaSite } from './milan.ts';
+import { isCarId } from '../../../shared/cars.ts';
 import { COLORS, cssHex, ghostColors } from './palette.ts';
 import { nameTag } from './textures.ts';
 import { buildSky, buildTrack, surfaceAt, type World } from './world.ts';
@@ -29,6 +32,19 @@ export interface GhostData {
   rank: number;
   inputs: Uint8Array;
   self?: boolean;
+  /** The car the run was driven in, when the server knows it. */
+  car?: string;
+}
+
+/** The last sector you crossed: its time, and how far ahead (-) or behind (+) the lead ghost you were there. */
+export interface SectorSplit {
+  /** 1-based count of sectors crossed this race, so React can tell two splits apart. */
+  n: number;
+  /** Sector of the lap, 1 to 3. */
+  sector: number;
+  lap: number;
+  time: number;
+  delta: number | null;
 }
 
 export interface HudState {
@@ -53,6 +69,8 @@ export interface HudState {
   followId: string | null;
   /** First connected controller and the driving bits it is sending right now. */
   pad: { name: string; standard: boolean; bits: number } | null;
+  /** Shown under the delta for a few seconds after each sector line. */
+  split: SectorSplit | null;
 }
 
 export interface FinishResult {
@@ -88,13 +106,17 @@ const DRIFT_TIERS = [36, 78, 126];
 const CROWD_RADIUS = 7;
 /** Name tags shown at once, nearest the camera first. */
 const MAX_TAGS = 4;
+/** Sectors per lap for the split times. */
+export const SECTORS = 3;
+/** How long a split stays on screen, in seconds. */
+const SPLIT_SHOW = 3;
 
 export class Engine {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(64, 1, 0.1, 9000);
   private readonly post: Post;
-  private readonly sky: { update(t: number): void };
+  private readonly sky: { update(t: number): void; setMoon(at: THREE.Vector3 | null): void };
   private readonly sparks = new Sparks();
   private readonly controls = new Controls();
   readonly sound: Sound;
@@ -125,6 +147,14 @@ export class Engine {
   private lastLap = 0;
   private lastBoost = 0;
   private lastPad = 999;
+  private lastSector = 0;
+  private lastSectorTick = 0;
+  private split: SectorSplit | null = null;
+  private splitAt = -Infinity;
+  /** Track samples the Galleria covers, on the Duomo circuit only. */
+  private galleria: Set<number> | null = null;
+  private inGalleria = false;
+  private readonly calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   autopilot = false;
 
   constructor(
@@ -281,6 +311,20 @@ export class Engine {
     const landmark = buildLandmark(circuitId, track);
     if (landmark) this.world.group.add(landmark);
     this.scene.add(this.world.group);
+    // Milan gets its moon behind the Madonnina; every other circuit keeps the planet.
+    if (circuitId === 'duomo') {
+      let cx = 0;
+      let zMin = Infinity;
+      for (let i = 0; i < track.n; i++) {
+        cx += track.x[i] / track.n;
+        zMin = Math.min(zMin, track.z[i]);
+      }
+      this.sky.setMoon(new THREE.Vector3(cx, 260, zMin - 3000));
+      this.galleria = new Set(galleriaSite(track).arm);
+    } else {
+      this.sky.setMoon(null);
+      this.galleria = null;
+    }
     this.state = initialState(track);
     this.prev = cloneState(this.state);
     return track;
@@ -298,7 +342,7 @@ export class Engine {
     const colors = ghostColors(list);
     list.forEach((data, i) => {
       const color = colors[i];
-      const car = buildCar('ghost', color);
+      const car = buildCar('ghost', color, isCarId(data.car) ? liveryById(data.car) : null);
       const tag = nameTag(data.self ? `YOU · ${data.name}` : `#${data.rank} ${data.name}`, fmt(data.ticks), cssHex(color));
       const trail = new Trail(26, 0.09, color, 0.5);
       this.scene.add(car.root, tag, trail.mesh);
@@ -320,6 +364,7 @@ export class Engine {
   startAttract(): void {
     if (!this.track) return;
     this.attractTick = 0;
+    this.sound.tunnel(false);
     this.resetGhosts();
     this.player.root.visible = false;
     for (const t of this.playerTrails) t.mesh.visible = false;
@@ -338,6 +383,12 @@ export class Engine {
     this.lastLap = 0;
     this.lastBoost = 0;
     this.lastPad = 999;
+    this.lastSector = 0;
+    this.lastSectorTick = 0;
+    this.split = null;
+    this.splitAt = -Infinity;
+    this.inGalleria = false;
+    this.sound.tunnel(false);
     this.resetGhosts();
     this.player.root.visible = true;
     for (const t of this.playerTrails) {
@@ -428,6 +479,7 @@ export class Engine {
         if (s.finished) {
           const inputs = Uint8Array.from(this.inputs.slice(0, s.finishTick));
           this.sound.chord([523, 659, 784, 1047]);
+          this.sound.tunnel(false);
           this.setMode('finished');
           this.cb.onFinish({ ticks: s.finishTick, lapTicks: s.lapTicks.slice(), inputs, encoded: encodeInputs(inputs) });
         } else if (this.inputs.length >= MAX_TICKS) {
@@ -461,6 +513,47 @@ export class Engine {
     if (s.padTicks === 1 && this.lastPad > 1) this.shake = Math.max(this.shake, 0.25);
     this.lastPad = s.padTicks;
     if (s.wallTicks === 0) this.shake = Math.max(this.shake, 0.18);
+    this.sectors(s);
+    // The Galleria: a sting and a light shake as you go in, an echo while you are inside.
+    if (this.galleria) {
+      const inside = this.galleria.has(s.idx) && s.progress > 0;
+      if (inside && !this.inGalleria) {
+        this.sound.sting();
+        if (!this.calm) this.shake = Math.max(this.shake, 0.32);
+      }
+      if (inside !== this.inGalleria) this.sound.tunnel(inside);
+      this.inGalleria = inside;
+    }
+  }
+
+  /** Split time at each sector line, against the fastest ghost at the same point. */
+  private sectors(s: CarState): void {
+    const track = this.track as Track;
+    const len = track.length / SECTORS;
+    const crossed = Math.floor(Math.max(0, s.progress) / len);
+    if (crossed <= this.lastSector) return;
+    this.lastSector = crossed;
+    const ref = this.ghosts[0];
+    let delta: number | null = null;
+    if (ref) {
+      const tg = tickAtProgress(ref.progress, crossed * len);
+      if (tg >= 0) delta = (s.tick - tg) / TICK_RATE;
+    }
+    this.split = {
+      n: crossed,
+      sector: ((crossed - 1) % SECTORS) + 1,
+      lap: Math.floor((crossed - 1) / SECTORS) + 1,
+      time: (s.tick - this.lastSectorTick) / TICK_RATE,
+      delta,
+    };
+    this.lastSectorTick = s.tick;
+    this.splitAt = this.time;
+  }
+
+  /** The current frame as a PNG data URL, for the finish card. */
+  snapshot(): string {
+    this.post.composer.render(0);
+    return this.canvas.toDataURL('image/png');
   }
 
   private render(track: Track, alpha: number, dt: number): void {
@@ -657,6 +750,7 @@ export class Engine {
         const p = firstPad();
         return p ? { ...describePad(p), bits: this.controls.padBits(p) } : null;
       })(),
+      split: racing && this.time - this.splitAt < SPLIT_SHOW ? this.split : null,
     });
   }
 }

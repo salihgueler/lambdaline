@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { COLORS } from './palette.ts';
 import { DEFAULT_LIVERY, liveryById, type Livery } from './liveries.ts';
+import { wingPlane, wingTexture } from './decals.ts';
 import { glowTexture } from './textures.ts';
 
 let glow: THREE.Texture | null = null;
@@ -134,10 +135,12 @@ export interface Car {
 }
 
 /**
- * A ghost takes its hologram color. Your own car takes a livery; without one
- * it gets the default LambdaLine paint.
+ * A ghost takes its hologram color, and shows its driver's wing paint when the
+ * run says which car it was. Your own car takes a livery; without one it gets
+ * the default LambdaLine paint.
  */
-export function buildCar(kind: 'player' | 'ghost', accent = COLORS.signal, livery: Livery = liveryById(DEFAULT_LIVERY)): Car {
+export function buildCar(kind: 'player' | 'ghost', accent = COLORS.signal, carLivery: Livery | null = null): Car {
+  const livery = carLivery ?? liveryById(DEFAULT_LIVERY);
   const g = geometries();
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -145,6 +148,7 @@ export function buildCar(kind: 'player' | 'ghost', accent = COLORS.signal, liver
   const flames: THREE.ShaderMaterial[] = [];
   let ghostMat: THREE.ShaderMaterial | null = null;
   let edgeMat: THREE.LineBasicMaterial | null = null;
+  let decalMat: THREE.MeshBasicMaterial | null = null;
   const accentColor = new THREE.Color(kind === 'player' ? livery.glow : accent);
   // Flame color per thruster when not boosting or drifting: left, then right.
   const flameIdle = kind === 'player' ? livery.lights : [accent, accent];
@@ -156,13 +160,14 @@ export function buildCar(kind: 'player' | 'ghost', accent = COLORS.signal, liver
     [g.pod, 'podR', new THREE.Vector3(-1.15, 0.42, -0.35)],
     [g.canopy, 'glass', new THREE.Vector3(0, 0.98, 0.15)],
     [g.wing, 'hull', new THREE.Vector3(0, 1.38, -2.0)],
-    [g.strut, 'hull', new THREE.Vector3(0.6, 1.12, -1.95)],
-    [g.strut, 'hull', new THREE.Vector3(-0.6, 1.12, -1.95)],
+    [g.strut, 'trim', new THREE.Vector3(0.6, 1.12, -1.95)],
+    [g.strut, 'trim', new THREE.Vector3(-0.6, 1.12, -1.95)],
     [g.fin, 'finL', new THREE.Vector3(1.43, 1.55, -2.05)],
     [g.fin, 'finR', new THREE.Vector3(-1.43, 1.55, -2.05)],
-    [g.nozzle, 'hull', new THREE.Vector3(1.15, 0.42, -2.25)],
-    [g.nozzle, 'hull', new THREE.Vector3(-1.15, 0.42, -2.25)],
+    [g.nozzle, 'trim', new THREE.Vector3(1.15, 0.42, -2.25)],
+    [g.nozzle, 'trim', new THREE.Vector3(-1.15, 0.42, -2.25)],
   ];
+  const decalAt = new THREE.Vector3(0, 1.38 + 0.037, -2.0);
 
   if (kind === 'player') {
     const env = { envMapIntensity: 1.1 };
@@ -170,6 +175,7 @@ export function buildCar(kind: 'player' | 'ghost', accent = COLORS.signal, liver
     const fin = (c: number) => new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.6, metalness: 0.4, roughness: 0.4 });
     const mats: Record<string, THREE.Material> = {
       hull: new THREE.MeshStandardMaterial({ color: livery.hull, metalness: livery.metalness, roughness: 0.28, ...env }),
+      trim: new THREE.MeshStandardMaterial({ color: livery.trim, emissive: livery.trim, emissiveIntensity: 0.35, metalness: 0.5, roughness: 0.35, side: THREE.DoubleSide, ...env }),
       podL: pod(livery.pods[0]),
       podR: pod(livery.pods[1]),
       finL: fin(livery.pods[0]),
@@ -181,6 +187,14 @@ export function buildCar(kind: 'player' | 'ghost', accent = COLORS.signal, liver
       mesh.position.copy(at);
       body.add(mesh);
     }
+    // The wing paint. A little emissive so it still reads at night, kept low so bloom leaves it alone.
+    const wingTex = wingTexture(livery);
+    const paint = new THREE.Mesh(
+      wingPlane(),
+      new THREE.MeshStandardMaterial({ map: wingTex, emissiveMap: wingTex, emissive: 0xffffff, emissiveIntensity: 0.28, metalness: 0.3, roughness: 0.4, polygonOffset: true, polygonOffsetFactor: -1 }),
+    );
+    paint.position.copy(decalAt);
+    body.add(paint);
     // Light strips along the pods.
     for (const [i, x] of [1.5, -1.5].entries()) {
       const stripMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(livery.lights[i]).multiplyScalar(3), toneMapped: false });
@@ -210,6 +224,13 @@ export function buildCar(kind: 'player' | 'ghost', accent = COLORS.signal, liver
       const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 28), edgeMat);
       edges.position.copy(at);
       body.add(edges);
+    }
+    // The driver's wing paint, as light: dark bands vanish and the colors glow.
+    if (carLivery) {
+      decalMat = new THREE.MeshBasicMaterial({ map: wingTexture(carLivery), transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+      const paint = new THREE.Mesh(wingPlane(), decalMat);
+      paint.position.copy(decalAt);
+      body.add(paint);
     }
   }
 
@@ -268,6 +289,7 @@ export function buildCar(kind: 'player' | 'ghost', accent = COLORS.signal, liver
     setOpacity(o) {
       if (ghostMat) ghostMat.uniforms.uOpacity.value = o;
       if (edgeMat) edgeMat.opacity = 0.55 * o;
+      if (decalMat) decalMat.opacity = 0.85 * o;
     },
   };
 }

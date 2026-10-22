@@ -42,6 +42,8 @@ npm start         # run the built server on 127.0.0.1:8787
 npm run package   # build, then write dist/function.zip for Lambda
 ```
 
+At an event booth, open the game with `?booth` (for example `/?circuit=duomo&booth`). The last driver to finish then becomes the default ghost, so the next person in line races them.
+
 ## Deploy to AWS
 
 You need:

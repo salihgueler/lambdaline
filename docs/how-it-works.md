@@ -190,7 +190,7 @@ When I ran it three times in a row, `requestsServed` went from 142 to 143 to 144
 
 ## Saving a run and its ghost
 
-When you finish, the browser posts the circuit, the physics version, your player id, your driver tag and the encoded log to `POST /api/runs`. The server drives the recording itself and uses its own tick count as your time. This is the core of the route in `server/app.ts`:
+When you finish, the browser posts the circuit, the physics version, your player id, your driver tag, the car you picked and the encoded log to `POST /api/runs`. The car is paint only and optional, so older clients still work. It must be one of the ids in `shared/cars.ts`, anything else gets a 400, and the ghost endpoint hands it back so other players see your ghost in your livery. The server drives the recording itself and uses its own tick count as your time. This is the core of the route in `server/app.ts`:
 
 ```ts
 // A browser still running an older build drives older physics. Its run cannot replay here.

@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { TRACK_HALF_WIDTH, type Track } from '../../../shared/track.ts';
 import { COLORS } from './palette.ts';
-import { textTexture } from './textures.ts';
+import { glowTexture, textTexture } from './textures.ts';
 
 const BANK = 7.5; // meters of bank per unit curvature * half width
 
@@ -284,7 +284,7 @@ export interface World {
   dispose(): void;
 }
 
-export function buildSky(scene: THREE.Scene, fog: THREE.Color): { update(t: number): void; objects: THREE.Object3D[] } {
+export function buildSky(scene: THREE.Scene, fog: THREE.Color): { update(t: number): void; setMoon(at: THREE.Vector3 | null): void; objects: THREE.Object3D[] } {
   const glowDir = new THREE.Vector3(-0.6, 0.12, -0.78).normalize();
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(5000, 48, 24),
@@ -402,14 +402,69 @@ export function buildSky(scene: THREE.Scene, fog: THREE.Color): { update(t: numb
   clouds.position.y = -70;
 
   scene.add(sky, stars, planet, clouds);
+
+  // Milan's sky: a big low moon instead of the planet, placed by the engine
+  // behind the Madonnina. Hidden on the other circuits.
+  const moon = new THREE.Group();
+  moon.name = 'moon';
+  moon.add(
+    new THREE.Mesh(new THREE.SphereGeometry(240, 48, 32), new THREE.MeshBasicMaterial({ map: moonTexture(), color: 0xe8dcc6, fog: false })),
+  );
+  const moonGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: 0xffe3b8, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+  moonGlow.scale.setScalar(1500);
+  moon.add(moonGlow);
+  moon.visible = false;
+  scene.add(moon);
+
   const mats = [sky.material, starMat, clouds.material] as THREE.ShaderMaterial[];
   return {
-    objects: [sky, stars, planet, clouds],
+    objects: [sky, stars, planet, clouds, moon],
     update(t: number) {
       for (const m of mats) m.uniforms.uTime.value = t;
       planet.rotation.y = t * 0.004;
     },
+    setMoon(at: THREE.Vector3 | null) {
+      moon.visible = at !== null;
+      planet.visible = at === null;
+      if (at) moon.position.copy(at);
+    },
   };
+}
+
+/** A pale moon with soft darker seas, drawn from bytes so it also builds in Node. */
+function moonTexture(): THREE.DataTexture {
+  const w = 128;
+  const h = 64;
+  const data = new Uint8Array(w * h * 4);
+  const seas: Array<[number, number, number]> = [
+    [0.3, 0.4, 0.12],
+    [0.42, 0.6, 0.09],
+    [0.62, 0.35, 0.1],
+    [0.75, 0.55, 0.07],
+    [0.18, 0.65, 0.06],
+  ];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const u = x / w;
+      const v = y / h;
+      let shade = 1;
+      for (const [cu, cv, r] of seas) {
+        const d = Math.hypot((u - cu) * 2, v - cv);
+        if (d < r) shade -= 0.22 * (1 - d / r);
+      }
+      const i = (y * w + x) * 4;
+      const c = Math.round(255 * Math.max(0.55, shade));
+      data[i] = c;
+      data[i + 1] = c;
+      data[i + 2] = c;
+      data[i + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, w, h);
+  tex.magFilter = THREE.LinearFilter;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 export function buildTrack(track: Track, label: string, fog: THREE.Color, fogDensity: number): World {

@@ -10,6 +10,7 @@
  */
 import { ConditionalCheckFailedException, DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { isCarId } from '../shared/cars.ts';
 import type { LeaderboardEntry, RunStore, StoredRun } from './store.ts';
 
 export class DynamoStore implements RunStore {
@@ -40,6 +41,7 @@ export class DynamoStore implements RunStore {
             inputs: run.inputs,
             region: run.region,
             createdAt: run.createdAt,
+            car: run.car,
           },
           // A slower run never overwrites the entry's best one, even if two
           // requests for the same entry race each other.
@@ -68,6 +70,8 @@ export class DynamoStore implements RunStore {
       inputs: String(item.inputs),
       region: String(item.region),
       createdAt: Number(item.createdAt),
+      // Stored values are checked again on the way out, so a bad item never reaches a browser.
+      car: isCarId(item.car) ? item.car : undefined,
     };
   }
 

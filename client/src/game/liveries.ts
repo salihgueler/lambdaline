@@ -1,13 +1,18 @@
 /**
  * Paint jobs for your own car. Paint only: every livery drives the same
  * physics, so a run replays the same way whatever car it was driven in.
- * Ghosts keep their hologram colors.
+ * The chase camera mostly sees the rear wing, the nozzles and the pods, so
+ * that is where each livery puts its colors and its mark.
  */
+import { CAR_IDS, type CarId } from '../../../shared/cars.ts';
+
+/** A mark painted on top of the rear wing. */
+export type Decal = 'lambda' | 'kiro' | 'smile' | 'none' | 'milano';
 
 export interface Livery {
-  id: string;
+  id: CarId;
   name: string;
-  /** Hull, rear wing and nozzles. */
+  /** Hull. */
   hull: number;
   /** Light hulls look better with less metal. */
   metalness: number;
@@ -17,6 +22,13 @@ export interface Livery {
   lights: [number, number];
   /** Underglow. */
   glow: number;
+  /** Rear wing top, as equal bands from the car's left to its right. */
+  wing: number[];
+  /** Wing struts and nozzle rims. */
+  trim: number;
+  decal: Decal;
+  /** Decal color. */
+  mark: number;
 }
 
 export const LIVERIES: readonly Livery[] = [
@@ -28,6 +40,10 @@ export const LIVERIES: readonly Livery[] = [
     pods: [0xff6a2b, 0xff6a2b],
     lights: [0xff6a2b, 0xff6a2b],
     glow: 0xff6a2b,
+    wing: [0x1b1f2a],
+    trim: 0xff6a2b,
+    decal: 'lambda',
+    mark: 0xff6a2b,
   },
   {
     // The Kiro ghost: a white body with purple accents (Kiro purple #9046ff from kiro.dev).
@@ -38,16 +54,24 @@ export const LIVERIES: readonly Livery[] = [
     pods: [0x9046ff, 0x9046ff],
     lights: [0xb88cff, 0xb88cff],
     glow: 0x9046ff,
+    wing: [0xf2f0f7],
+    trim: 0x9046ff,
+    decal: 'kiro',
+    mark: 0x9046ff,
   },
   {
-    // Squid ink and smile orange.
+    // Squid ink with the smile in orange, and white lights so it is not the LambdaLine car.
     id: 'aws',
     name: 'AWS',
     hull: 0x232f3e,
     metalness: 0.75,
-    pods: [0xff9900, 0xff9900],
-    lights: [0xff9900, 0xff9900],
+    pods: [0x232f3e, 0x232f3e],
+    lights: [0xffffff, 0xffffff],
     glow: 0xff9900,
+    wing: [0x232f3e],
+    trim: 0xff9900,
+    decal: 'smile',
+    mark: 0xff9900,
   },
   {
     // Il Tricolore: green on the left, white in the middle, red on the right,
@@ -59,20 +83,32 @@ export const LIVERIES: readonly Livery[] = [
     pods: [0x009246, 0xce2b37],
     lights: [0x00c45e, 0xff3b47],
     glow: 0xf1f2f1,
+    wing: [0x009246, 0xf1f2f1, 0xce2b37],
+    trim: 0xf1f2f1,
+    decal: 'none',
+    mark: 0xf1f2f1,
   },
   {
     // Codemotion's navy, orange and blue, taken from the Codemotion Milan site.
+    // Blue on the left and orange on the right, so it is not another orange car.
     id: 'codemotion',
     name: 'Codemotion Milan',
     hull: 0x0e1e30,
     metalness: 0.8,
-    pods: [0xff5c00, 0xff5c00],
-    lights: [0x0555fa, 0x0555fa],
-    glow: 0xff5c00,
+    pods: [0x0555fa, 0xff5c00],
+    lights: [0x3d7dff, 0xff5c00],
+    glow: 0x0555fa,
+    wing: [0x0555fa, 0x0e1e30, 0xff5c00],
+    trim: 0x0555fa,
+    decal: 'milano',
+    mark: 0xffffff,
   },
 ];
 
-export const DEFAULT_LIVERY = LIVERIES[0].id;
+export const DEFAULT_LIVERY: CarId = 'lambdaline';
+
+// Every car id the server accepts has a paint job, in the same order.
+if (LIVERIES.map((l) => l.id).join() !== CAR_IDS.join()) throw new Error('LIVERIES and CAR_IDS are out of sync');
 
 export function liveryById(id: string | null | undefined): Livery {
   return LIVERIES.find((l) => l.id === id) ?? LIVERIES[0];

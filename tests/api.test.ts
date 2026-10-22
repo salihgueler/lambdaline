@@ -155,3 +155,24 @@ test('a run from an older physics version is refused instead of mis-timed', asyn
   const current = await post(app, { circuit: CIRCUIT, sim: SIM_VERSION, playerId: ID_A, name: 'Salih', inputs: encodeInputs(fast) });
   assert.equal(current.status, 200);
 });
+
+test('a run keeps the car it was driven in, and its ghost hands it back', async () => {
+  const { app } = setup();
+  const r = await post(app, { circuit: CIRCUIT, playerId: ID_A, name: 'Salih', inputs: encodeInputs(fast), car: 'italia' });
+  assert.equal(r.status, 200);
+  const ghost = (await (await app.request(`/api/ghost/${CIRCUIT}/${encodeURIComponent(String(r.json.entry))}`)).json()) as { car?: string };
+  assert.equal(ghost.car, 'italia');
+});
+
+test('the car is optional for older clients, and an unknown car is refused', async () => {
+  const { app } = setup();
+  const none = await post(app, { circuit: CIRCUIT, playerId: ID_A, name: 'Salih', inputs: encodeInputs(fast) });
+  assert.equal(none.status, 200);
+  const ghost = (await (await app.request(`/api/ghost/${CIRCUIT}/${encodeURIComponent(String(none.json.entry))}`)).json()) as { car?: string };
+  assert.equal(ghost.car, undefined);
+  for (const car of ['ferrari', '', 42, { id: 'kiro' }]) {
+    const bad = await post(app, { circuit: CIRCUIT, playerId: ID_B, name: 'Other', inputs: encodeInputs(fast), car });
+    assert.equal(bad.status, 400, `car ${JSON.stringify(car)}`);
+    assert.equal(bad.json.error, 'unknown car');
+  }
+});
