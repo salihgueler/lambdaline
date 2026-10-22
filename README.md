@@ -42,7 +42,9 @@ npm start         # run the built server on 127.0.0.1:8787
 npm run package   # build, then write dist/function.zip for Lambda
 ```
 
-At an event booth, open the game with `?booth` (for example `/?circuit=duomo&booth`). The last driver to finish then becomes the default ghost, so the next person in line races them.
+At an event booth, open the game with `?booth` (for example `/?circuit=duomo&booth`). The last driver to finish then becomes the default ghost, so the next person in line races them. A booth also opens on today's board.
+
+Each circuit has a daily board next to the all-time one. Every verified run goes on both, and the daily board starts empty at midnight Europe/Rome time. Set `DAILY_TIME_ZONE` to another IANA zone to move the cutoff. Daily entries carry `expiresAt`, so the table's TTL deletes them about a week later. The API takes `period=today` on `/api/leaderboard`, `/api/live` and `/api/ghost`.
 
 ## Deploy to AWS
 

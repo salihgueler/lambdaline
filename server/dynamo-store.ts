@@ -5,7 +5,9 @@
  *
  * Table:  pk (S) = board key ("pankow@v2"), sk (S) = entry id
  *         (player id + driver tag, or a bare player id for older entries)
- * Circuits are fixed, so runs are kept: items carry no expiresAt.
+ * Circuits are fixed, so all-time runs are kept and carry no expiresAt.
+ * Daily boards ("pankow@v2@2026-10-22") carry one, and the table's TTL
+ * deletes them a week after their day.
  * GSI:    byTime, pk (S) + ticks (N), projects name/region/createdAt/playerId
  */
 import { ConditionalCheckFailedException, DynamoDBClient } from '@aws-sdk/client-dynamodb';
@@ -42,6 +44,7 @@ export class DynamoStore implements RunStore {
             region: run.region,
             createdAt: run.createdAt,
             car: run.car,
+            expiresAt: run.expiresAt,
           },
           // A slower run never overwrites the entry's best one, even if two
           // requests for the same entry race each other.

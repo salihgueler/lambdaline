@@ -4,7 +4,7 @@ import { INPUT_DOWN, INPUT_DRIFT, INPUT_LEFT, INPUT_RIGHT, INPUT_UP, formatTicks
 import { CIRCUITS, DEFAULT_CIRCUIT, circuitById } from '../../shared/circuits.ts';
 import type { Track } from '../../shared/track.ts';
 import { NAME_RE, entryId, nameKey, normalizeBuilderId } from '../../shared/entry.ts';
-import { api, live, local, type BuilderIdStatus, type CircuitInfo, type Entry, type LiveRun, type SubmitResult } from './api.ts';
+import { api, live, local, type BuilderIdStatus, type CircuitInfo, type Entry, type LiveRun, type Period, type SubmitResult } from './api.ts';
 import { Engine, type FinishResult, type GhostData, type HudState, type Mode } from './game/engine.ts';
 import { LIVERIES, cycleLivery, liveryById } from './game/liveries.ts';
 import { Hud } from './ui/Hud.tsx';
@@ -116,6 +116,8 @@ export function App() {
   // ?booth: a kiosk at an event. The last driver becomes the next player's ghost.
   const booth = useMemo(() => new URLSearchParams(location.search).has('booth'), []);
   const [boothLast, setBoothLast] = useState<{ circuit: string; ghost: GhostData } | null>(null);
+  // Today's board or the all-time one. A booth starts on today's, so each event day is a fresh contest.
+  const [period, setPeriod] = useState<Period>(() => (booth ? 'today' : 'all'));
   // Read by the submit effect without making it run again when you change car on the finish screen.
   const liveryRef = useRef(liveryId);
   liveryRef.current = liveryId;
@@ -191,7 +193,6 @@ export function App() {
     const eng = engine.current;
     const def = circuitById(circuitId);
     if (!eng || !def || circuits.length === 0) return;
-    let cancelled = false;
     setBoard([]);
     setSelected(null);
     setFollow(null);
@@ -200,19 +201,28 @@ export function App() {
     const url = new URL(location.href);
     url.searchParams.set('circuit', def.id);
     history.replaceState(null, '', url);
+  }, [circuitId, circuits.length]);
+
+  // Load the board you are looking at: today's or all time. Switching boards resets your picks.
+  useEffect(() => {
+    if (!circuit) return;
+    let cancelled = false;
+    setBoard([]);
+    setSelected(null);
+    setFollow(null);
     api
-      .leaderboard(def.id)
+      .leaderboard(circuit.id, period)
       .then((lb) => !cancelled && setBoard(lb.entries))
       .catch((e: Error) => !cancelled && setError(`Could not load the board. ${e.message}`));
     return () => {
       cancelled = true;
     };
-  }, [circuitId, circuits.length]);
+  }, [circuit, period]);
 
   // Live leaderboard over SSE.
   useEffect(() => {
     if (!circuit) return;
-    return live(circuit.id, {
+    return live(circuit.id, period, {
       board: (entries) => {
         setBoard((prev) => {
           const before = new Map(prev.map((e) => [e.id, e.ticks]));
@@ -236,7 +246,7 @@ export function App() {
       hello: () => undefined,
       status: setLiveOk,
     });
-  }, [circuit]);
+  }, [circuit, period]);
 
   // Ask the server whether the alias exists, once typing pauses.
   useEffect(() => {
@@ -287,7 +297,7 @@ export function App() {
       // Booth mode: the last driver, kept in memory even when the run was not a best.
       if (id === LAST_ID) return boothLast && boothLast.circuit === circuit.id ? { ...boothLast.ghost, rank } : null;
       const entry = board.find((e) => e.id === id);
-      const key = `${circuit.id}|${id}|${entry?.ticks ?? 'x'}|${entry?.name ?? ''}`;
+      const key = `${circuit.id}|${period}|${id}|${entry?.ticks ?? 'x'}|${entry?.name ?? ''}`;
       const hit = ghostCache.current.get(key);
       // Only the entry for the tag in the field is "your best"; your other tags
       // are ordinary ghosts with their own colors.
@@ -300,7 +310,7 @@ export function App() {
             if (inputs) return { id, name: entry?.name ?? name.trim(), ticks: b.ticks, rank, inputs, self: true, car: liveryRef.current };
           }
         }
-        const g = await api.ghost(circuit.id, id);
+        const g = await api.ghost(circuit.id, id, period);
         const inputs = decodeInputs(g.inputs);
         if (!inputs) return null;
         const data: GhostData = { id, name: g.name, ticks: g.ticks, rank, inputs, self: id === myId, car: g.car };
@@ -310,7 +320,7 @@ export function App() {
         return null;
       }
     },
-    [circuit, board, playerId, name, myId, boothLast],
+    [circuit, board, playerId, name, myId, boothLast, period],
   );
 
   const ghostsFor = useCallback(
@@ -676,6 +686,13 @@ export function App() {
                   {liveOk ? 'LIVE' : 'OFFLINE'}
                 </span>
               </div>
+              <div className="periods" role="group" aria-label="Which board">
+                {(['today', 'all'] as const).map((p) => (
+                  <button key={p} type="button" className={`period ${period === p ? 'on' : ''}`} aria-pressed={period === p} onClick={() => setPeriod(p)}>
+                    {p === 'today' ? 'Today' : 'All time'}
+                  </button>
+                ))}
+              </div>
               <ol className="rows">
                 {board.map((e, i) => (
                   <li key={e.id} className={`row ${e.playerId === playerId ? 'me' : ''} ${flash.has(e.id) ? 'flash' : ''}`}>
@@ -707,7 +724,9 @@ export function App() {
                   </li>
                 ))}
               </ol>
+              {period === 'today' && board.length > 0 && board.every((e) => e.playerId === 'pacer') && <div className="board-empty">No runs yet today. Beat the Pacer to lead it.</div>}
               <div className="board-foot">
+                {period === 'today' && 'Today’s board starts fresh at midnight, Milan time. '}
                 Times come from the server's replay of each run's inputs. <PickIcon /> races a ghost, <FollowIcon /> follows it behind this menu. Pick as many as you like.
               </div>
             </div>
@@ -945,9 +964,15 @@ function FinishCard({
           )}
         </div>
         <div className="rankline">
-          <span className="label">{result?.verified ? (pb ? 'Board position' : 'Your best stands') : 'Board position'}</span>
+          <span className="label">{result?.verified ? (pb ? 'All time' : 'All time, your best stands') : 'Board position'}</span>
           <span className="r num">{result?.verified ? `P${result.rank}` : verify.state === 'sending' ? '…' : '-'}</span>
         </div>
+        {result?.verified && result.today && (
+          <div className="rankline today">
+            <span className="label">{result.today.personalBest ? 'Today' : 'Today, your best stands'}</span>
+            <span className="r num">P{result.today.rank}</span>
+          </div>
+        )}
         {myBest && !pb && result?.verified && <div className="label" style={{ textAlign: 'right' }}>best {formatTicks(Math.min(myBest.ticks, finish.ticks))}</div>}
         <div className="actions">
           <button className="btn primary" onClick={onAgain} autoFocus>

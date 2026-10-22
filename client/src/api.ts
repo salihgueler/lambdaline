@@ -43,6 +43,8 @@ export interface SubmitResult {
   personalBest?: boolean;
   entry?: string;
   rank?: number;
+  /** The same run on today's board. */
+  today?: { day: string; rank: number; personalBest: boolean };
   replayMs: number;
   replayedTicks: number;
   region: string;
@@ -52,6 +54,9 @@ export interface SubmitResult {
 }
 
 export type BuilderIdStatus = 'valid' | 'invalid' | 'unknown';
+
+/** Which board: every run ever, or only today's (midnight to midnight, Milan time). */
+export type Period = 'all' | 'today';
 
 export interface WhoAmI {
   region: string;
@@ -80,8 +85,10 @@ export const api = {
     if (!res.ok) return 'unknown';
     return ((await res.json()) as { status: BuilderIdStatus }).status;
   },
-  leaderboard: (circuit: string) => getJson<{ entries: Entry[]; region: string }>(`/api/leaderboard?circuit=${encodeURIComponent(circuit)}`),
-  ghost: (circuit: string, entry: string) => getJson<Ghost>(`/api/ghost/${encodeURIComponent(circuit)}/${encodeURIComponent(entry)}`),
+  leaderboard: (circuit: string, period: Period = 'all') =>
+    getJson<{ entries: Entry[]; region: string; day: string; timeZone: string }>(`/api/leaderboard?circuit=${encodeURIComponent(circuit)}&period=${period}`),
+  ghost: (circuit: string, entry: string, period: Period = 'all') =>
+    getJson<Ghost>(`/api/ghost/${encodeURIComponent(circuit)}/${encodeURIComponent(entry)}?period=${period}`),
   async whoami(): Promise<WhoAmI & { rttMs: number }> {
     const t0 = performance.now();
     const w = await getJson<WhoAmI>('/api/whoami');
@@ -111,9 +118,10 @@ export interface LiveRun {
 /** Subscribe to the live leaderboard. EventSource reconnects by itself. */
 export function live(
   circuit: string,
+  period: Period,
   on: { board(entries: Entry[]): void; run(r: LiveRun): void; hello(region: string, connections: number): void; status(ok: boolean): void },
 ): () => void {
-  const es = new EventSource(`/api/live?circuit=${encodeURIComponent(circuit)}`);
+  const es = new EventSource(`/api/live?circuit=${encodeURIComponent(circuit)}&period=${period}`);
   es.addEventListener('hello', (e) => {
     const d = JSON.parse((e as MessageEvent).data) as { region: string; connections: number };
     on.hello(d.region, d.connections);

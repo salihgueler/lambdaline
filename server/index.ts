@@ -26,7 +26,7 @@ const store = await makeStore();
 // Driver tags must be builder.aws.com aliases. REQUIRE_BUILDER_ID=0 turns that off,
 // for example to race offline.
 const builderIds = process.env.REQUIRE_BUILDER_ID === '0' ? undefined : builderIdChecker();
-const { app } = createApp({ store, region, version, builderIds });
+const { app } = createApp({ store, region, version, builderIds, dailyTimeZone: process.env.DAILY_TIME_ZONE || undefined });
 const files = await mountStatic(app, process.env.LAMBDALINE_STATIC_DIR ?? join(import.meta.dirname, 'client'));
 
 // Bind exactly what Lambda gives us. The fallback is loopback for local runs.

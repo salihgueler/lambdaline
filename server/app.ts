@@ -13,6 +13,7 @@ import type { Track } from '../shared/track.ts';
 import { normalizeBuilderId, type BuilderIdChecker } from './builder-id.ts';
 import { isCarId } from '../shared/cars.ts';
 import { LiveHub } from './live.ts';
+import { DAILY_KEEP_SECONDS, DEFAULT_DAILY_TIME_ZONE, dayFormatter, parsePeriod, type Period } from './day.ts';
 import type { LeaderboardEntry, RunStore } from './store.ts';
 
 export const PACER_ID = 'pacer';
@@ -32,11 +33,15 @@ export interface AppOptions {
   liveIntervalMs?: number;
   /** When set, driver tags must be builder.aws.com aliases. */
   builderIds?: BuilderIdChecker;
+  /** IANA time zone whose midnight starts a new daily board. Default Europe/Rome. */
+  dailyTimeZone?: string;
 }
 
 export function createApp(opts: AppOptions) {
   const { store, region, version, builderIds } = opts;
   const now = opts.now ?? Date.now;
+  const dailyTimeZone = opts.dailyTimeZone ?? DEFAULT_DAILY_TIME_ZONE;
+  const dayOf = dayFormatter(dailyTimeZone);
   const startedAt = now();
   let requestsServed = 0;
 
@@ -66,6 +71,9 @@ export function createApp(opts: AppOptions) {
   // Runs only replay against the physics they were driven with, so each physics
   // version gets its own boards. v1 runs stay under their original keys ("pankow").
   const board = (id: string): string => `${id}@v${SIM_VERSION}`;
+  // Today's board for a circuit sits beside its all-time one: "pankow@v2@2026-10-22".
+  const dailyBoard = (id: string, day: string): string => `${board(id)}@${day}`;
+  const boardFor = (id: string, period: Period): string => (period === 'today' ? dailyBoard(id, dayOf(now())) : board(id));
 
   const hub = new LiveHub(store, withPacer, opts.liveIntervalMs ?? 2000);
   const app = new Hono();
@@ -156,19 +164,23 @@ export function createApp(opts: AppOptions) {
   app.get('/api/leaderboard', async (c) => {
     const id = c.req.query('circuit') ?? DEFAULT_CIRCUIT;
     if (!known(id)) return c.json({ error: 'unknown circuit' }, 400);
-    const entries = withPacer(id, await store.top(board(id), 10));
-    return c.json({ circuit: id, entries, region });
+    const period = parsePeriod(c.req.query('period'));
+    if (!period) return c.json({ error: 'period must be all or today' }, 400);
+    const entries = withPacer(id, await store.top(boardFor(id, period), 10));
+    return c.json({ circuit: id, period, day: dayOf(now()), timeZone: dailyTimeZone, entries, region });
   });
 
   app.get('/api/ghost/:circuit/:entry', async (c) => {
     const { circuit: id, entry } = c.req.param();
     if (!known(id)) return c.json({ error: 'unknown circuit' }, 400);
+    const period = parsePeriod(c.req.query('period'));
+    if (!period) return c.json({ error: 'period must be all or today' }, 400);
     if (entry === PACER_ID) {
       const p = circuit(id).pacer;
       return c.json({ id: entry, playerId: PACER_ID, name: 'PACER', ticks: p.ticks, lapTicks: p.lapTicks, inputs: p.inputs, region: 'sim' });
     }
     if (!ENTRY_RE.test(entry)) return c.json({ error: 'bad entry id' }, 400);
-    const run = await store.getRun(board(id), entry);
+    const run = await store.getRun(boardFor(id, period), entry);
     if (!run) return c.json({ error: 'no ghost' }, 404);
     // Ghosts never change for a given best time, so browsers can cache them briefly.
     c.header('cache-control', 'public, max-age=30');
@@ -223,6 +235,7 @@ export function createApp(opts: AppOptions) {
     // by the bare player id; a run under the same tag keeps updating those.
     const older = await store.getRun(board(id), playerId);
     const entry = older && nameKey(older.name) === nameKey(name) ? playerId : entryId(playerId, name);
+    const createdAt = now();
     const stored = await store.putIfFaster({
       circuit: board(id),
       id: entry,
@@ -232,13 +245,34 @@ export function createApp(opts: AppOptions) {
       lapTicks: result.lapTicks,
       inputs: encodeInputs(inputs.subarray(0, result.ticks)),
       region,
-      createdAt: now(),
+      createdAt,
       car,
     });
     const rank = await store.rankOf(board(id), result.ticks);
     const pacerTicks = circuit(id).pacer.ticks;
-    const displayRank = rank + (pacerTicks < result.ticks ? 1 : 0);
+    const behindPacer = pacerTicks < result.ticks ? 1 : 0;
+    const displayRank = rank + behindPacer;
     if (stored) hub.publishRun(board(id), { id: entry, playerId, name, ticks: result.ticks, rank: displayRank, region });
+
+    // The same run on today's board. The day comes from the time the run was
+    // accepted, so a lap that ends after midnight counts for the new day.
+    const day = dayOf(createdAt);
+    const todayKey = dailyBoard(id, day);
+    const storedToday = await store.putIfFaster({
+      circuit: todayKey,
+      id: entry,
+      playerId,
+      name,
+      ticks: result.ticks,
+      lapTicks: result.lapTicks,
+      inputs: encodeInputs(inputs.subarray(0, result.ticks)),
+      region,
+      createdAt,
+      car,
+      expiresAt: Math.floor(createdAt / 1000) + DAILY_KEEP_SECONDS,
+    });
+    const todayRank = (await store.rankOf(todayKey, result.ticks)) + behindPacer;
+    if (storedToday) hub.publishRun(todayKey, { id: entry, playerId, name, ticks: result.ticks, rank: todayRank, region });
     return c.json({
       verified: true,
       ticks: result.ticks,
@@ -248,6 +282,7 @@ export function createApp(opts: AppOptions) {
       personalBest: stored,
       entry,
       rank: displayRank,
+      today: { day, rank: todayRank, personalBest: storedToday },
       replayMs,
       replayedTicks: inputs.length,
       region,
@@ -258,12 +293,17 @@ export function createApp(opts: AppOptions) {
   app.get('/api/live', (c) => {
     const id = c.req.query('circuit') ?? DEFAULT_CIRCUIT;
     if (!known(id)) return c.json({ error: 'unknown circuit' }, 400);
+    const period = parsePeriod(c.req.query('period'));
+    if (!period) return c.json({ error: 'period must be all or today' }, 400);
     c.header('x-accel-buffering', 'no');
+    // A stream closes after four minutes and the browser reconnects, so a
+    // daily stream moves to the new day's board within minutes of midnight.
+    const key = boardFor(id, period);
     return streamSSE(c, async (stream) => {
       let seq = 0;
       const queue: string[] = [];
       let wake: (() => void) | null = null;
-      const unsubscribe = hub.subscribe(board(id), (event) => {
+      const unsubscribe = hub.subscribe(key, (event) => {
         queue.push(JSON.stringify(event));
         wake?.();
       });
