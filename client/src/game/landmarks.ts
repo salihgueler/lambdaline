@@ -8,7 +8,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { TRACK_HALF_WIDTH, type Track } from '../../../shared/track.ts';
 import { COLORS } from './palette.ts';
 import { glowTexture } from './textures.ts';
-import { placeGalleria, placeSkyline } from './milan.ts';
+import { galleriaSite, placeGalleria, placeSkyline } from './milan.ts';
 
 /** The landmarks for a circuit, placed in world space, or null if it has none. */
 export function buildLandmark(circuitId: string, track: Track): THREE.Object3D | null {
@@ -313,29 +313,44 @@ export function buildDuomoModel(): THREE.Group {
  * the facade looking at the circuit. Seen from the spire hairpins it stands
  * straight ahead, in front of the planet.
  */
+/** The piazza in front of, beside and behind the cathedral, in its local frame. */
+export const DUOMO_PIAZZA = { front: 20, back: -DUOMO.length - 30, width: 130 } as const;
+/** Where the facade stands relative to the Galleria's east arch: ahead and to the left. */
+const DUOMO_AHEAD = 214;
+const DUOMO_LEFT = 106 - TRACK_HALF_WIDTH;
+/** Turned 45 degrees toward the Galleria, so the facade faces you as you come out. */
+const DUOMO_YAW = -Math.PI / 4;
+
+/**
+ * Where the Duomo stands: well down the start straight on the left, turned
+ * toward the Galleria. Coming out of the arcade you see the facade about 25
+ * degrees off your heading and almost head on, with the spire behind it.
+ * Placed beside it, the facade was 42 degrees off and gone in a moment.
+ */
+export function duomoSite(track: Track): { position: THREE.Vector3; yaw: number; spire: THREE.Vector3 } {
+  const { arm } = galleriaSite(track);
+  const exit = arm[arm.length - 1];
+  let low = Infinity;
+  for (let i = 0; i < track.n; i++) if (track.z[i] < track.z[exit] + 3) low = Math.min(low, track.y[i]);
+  const position = new THREE.Vector3(track.x[exit] + DUOMO_AHEAD, low - 3, track.z[exit] - TRACK_HALF_WIDTH - DUOMO_LEFT);
+  // The crossing tower carries the Madonnina; rotate its local offset like the model.
+  const spire = new THREE.Vector3(0, DUOMO.height, CROSSING_Z).applyAxisAngle(new THREE.Vector3(0, 1, 0), DUOMO_YAW).add(position);
+  return { position, yaw: DUOMO_YAW, spire };
+}
+
 function placeDuomo(track: Track): THREE.Group {
   const m = materials();
-  let zMin = Infinity;
-  let xMin = Infinity;
-  let xMax = -Infinity;
-  for (let i = 0; i < track.n; i++) {
-    zMin = Math.min(zMin, track.z[i]);
-    xMin = Math.min(xMin, track.x[i]);
-    xMax = Math.max(xMax, track.x[i]);
-  }
-  let low = Infinity;
-  for (let i = 0; i < track.n; i++) if (track.z[i] < zMin + 3) low = Math.min(low, track.y[i]);
+  const site = duomoSite(track);
 
   const root = new THREE.Group();
   root.name = 'piazza-del-duomo';
-  const plazaFront = 30; // piazza in front of the facade, in local z
-  const plazaBack = -DUOMO.length - 30;
-  const plazaW = 190;
+  const plazaFront = DUOMO_PIAZZA.front; // piazza in front of the facade, in local z
+  const plazaBack = DUOMO_PIAZZA.back;
+  const plazaW = DUOMO_PIAZZA.width;
   const plazaD = plazaFront - plazaBack;
   const plazaZ = (plazaFront + plazaBack) / 2;
-  // The piazza starts 12 m past the road edge, so the facade is about 50 m
-  // from the start straight and fills the view as you come down to the line.
-  root.position.set((xMin + xMax) / 2, low - 3, zMin - TRACK_HALF_WIDTH - 12 - plazaFront);
+  root.position.copy(site.position);
+  root.rotation.y = site.yaw;
 
   root.add(new THREE.Mesh(box(plazaW, 2, plazaD, 0, -2, plazaZ), m.deck));
   // Lit edge under the piazza, the same signal stripe the road has.
@@ -345,7 +360,7 @@ function placeDuomo(track: Track): THREE.Group {
   root.add(new THREE.Mesh(merge(stripe), m.stripe));
   // Pylons down into the clouds, like the ones under the road.
   const pylonGeo = new THREE.CylinderGeometry(1.6, 2.4, 1, 10, 1, true).translate(0, -0.5, 0);
-  const cols = [-75, -25, 25, 75];
+  const cols = [-50, -17, 17, 50];
   const rows: number[] = [];
   for (let z = plazaFront - 20; z > plazaBack; z -= 50) rows.push(z);
   const pylons = new THREE.InstancedMesh(pylonGeo, m.pylon, cols.length * rows.length);

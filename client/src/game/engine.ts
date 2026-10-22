@@ -14,7 +14,7 @@ import { buildCar, type Car } from './car.ts';
 import { Sparks, Trail, buildPost, type Post } from './effects.ts';
 import { Controls, describePad, firstPad } from './input.ts';
 import type { Livery } from './liveries.ts';
-import { buildLandmark } from './landmarks.ts';
+import { buildLandmark, duomoSite } from './landmarks.ts';
 import { liveryById } from './liveries.ts';
 import { galleriaSite } from './milan.ts';
 import { isCarId } from '../../../shared/cars.ts';
@@ -311,16 +311,16 @@ export class Engine {
     const landmark = buildLandmark(circuitId, track);
     if (landmark) this.world.group.add(landmark);
     this.scene.add(this.world.group);
-    // Milan gets its moon behind the Madonnina; every other circuit keeps the planet.
+    // Milan gets its moon behind the Madonnina, on the line from the Galleria's
+    // east arch through the spire; every other circuit keeps the planet.
     if (circuitId === 'duomo') {
-      let cx = 0;
-      let zMin = Infinity;
-      for (let i = 0; i < track.n; i++) {
-        cx += track.x[i] / track.n;
-        zMin = Math.min(zMin, track.z[i]);
-      }
-      this.sky.setMoon(new THREE.Vector3(cx, 260, zMin - 3000));
-      this.galleria = new Set(galleriaSite(track).arm);
+      const { arm } = galleriaSite(track);
+      const exit = arm[arm.length - 1];
+      const from = new THREE.Vector3(track.x[exit], track.y[exit], track.z[exit]);
+      const { spire } = duomoSite(track);
+      const dir = new THREE.Vector3(spire.x - from.x, 0, spire.z - from.z).normalize();
+      this.sky.setMoon(from.addScaledVector(dir, 3000).setY(260));
+      this.galleria = new Set(arm);
     } else {
       this.sky.setMoon(null);
       this.galleria = null;
