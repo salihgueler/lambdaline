@@ -1,8 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { globalMove, isNotFound, list, nextWeights, orNull } from '../scripts/aws/config.ts';
+import { globalMove, isNotFound, list, nextWeights, orNull, protectedReason } from '../scripts/aws/config.ts';
 
 const named = (name: string): Error => Object.assign(new Error(name), { name });
+
+test('protectedReason refuses every part of the live game', () => {
+  const copy = { name: 'lambdaline-reinvent', table: 'lambdaline-reinvent-runs', role: 'lambdaline-reinvent-web-role', bucket: 'lambdaline-reinvent-code-1-eu-west-1' };
+  assert.equal(protectedReason(copy), null);
+  assert.match(protectedReason({ ...copy, name: 'lambdaline' }) ?? '', /live game/);
+  assert.match(protectedReason({ ...copy, table: 'lambdaline-runs' }) ?? '', /live game/);
+  assert.match(protectedReason({ ...copy, role: 'lambdaline-web-role' }) ?? '', /live game/);
+  assert.match(protectedReason({ ...copy, bucket: 'lambdaline-code-1-eu-west-1' }) ?? '', /live game/);
+  assert.match(protectedReason(copy, ['76kp2mfcdwc3bl7z.r05.lambda-web.eu-west-1.on.aws']) ?? '', /live game/);
+});
 
 test('list splits Regions on spaces and commas', () => {
   assert.deepEqual(list('us-east-1 ap-northeast-1'), ['us-east-1', 'ap-northeast-1']);

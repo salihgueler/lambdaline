@@ -40,7 +40,8 @@ export async function loadConfig(): Promise<Config> {
   const replicas = list(env('REPLICAS', 'us-east-1 ap-northeast-1'));
   const regions = list(env('REGIONS', [homeRegion, ...replicas].join(' ')));
   const name = env('FUNCTION_NAME', 'lambdaline');
-  const table = env('TABLE_NAME', 'lambdaline-runs');
+  // Derived from the function name, so a second copy never shares the live game's table by accident.
+  const table = env('TABLE_NAME', `${name}-runs`);
   const identity = await new STSClient({ region: homeRegion }).send(new GetCallerIdentityCommand({}));
   const account = required(identity.Account, 'account id');
   const role = `${name}-web-role`;
@@ -55,6 +56,32 @@ export async function loadConfig(): Promise<Config> {
     role,
     roleArn: `arn:aws:iam::${account}:role/${role}`,
   };
+}
+
+/**
+ * The live game. teardown.ts refuses to delete any of these, whatever the
+ * environment says. Its dev endpoint is 76kp2mfcdwc3bl7z.r05.lambda-web.eu-west-1.on.aws.
+ */
+export const PROTECTED = {
+  functions: ['lambdaline'],
+  tables: ['lambdaline-runs'],
+  roles: ['lambdaline-web-role'],
+  bucketPrefixes: ['lambdaline-code-'],
+  domains: ['76kp2mfcdwc3bl7z.r05.lambda-web.eu-west-1.on.aws', 'vp9c0kh5wsmk22r3.lambda-web.global.on.aws'],
+};
+
+/** Why these resources must not be deleted, or null when none of them is protected. */
+export function protectedReason(
+  { name, table, role, bucket }: Pick<Config, 'name' | 'table' | 'role' | 'bucket'>,
+  domains: string[] = [],
+): string | null {
+  if (PROTECTED.functions.includes(name)) return `web function ${name} is the live game`;
+  if (PROTECTED.tables.includes(table)) return `table ${table} holds the live game's runs`;
+  if (PROTECTED.roles.includes(role)) return `role ${role} is the live game's execution role`;
+  if (PROTECTED.bucketPrefixes.some((p) => bucket.startsWith(p))) return `bucket ${bucket} holds the live game's packages`;
+  const live = domains.find((d) => PROTECTED.domains.includes(d));
+  if (live !== undefined) return `endpoint ${live} serves the live game`;
+  return null;
 }
 
 export function required<T>(value: T | undefined, what: string): T {

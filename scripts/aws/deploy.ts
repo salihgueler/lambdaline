@@ -51,7 +51,7 @@ const serviceConfig: ServiceConfig = {
   executionRoleArn: cfg.roleArn,
   timeoutSeconds: 300,
   maxConcurrencyPerEnvironment: 96,
-  environmentVariables: { TABLE_NAME: cfg.table, LAMBDALINE_VERSION: version, NODE_OPTIONS: '--enable-source-maps' },
+  environmentVariables: { TABLE_NAME: cfg.table, LAMBDALINE_VERSION: version, NODE_OPTIONS: '--enable-source-maps', ...passThrough() },
   telemetryConfig: { loggingConfig: { applicationLogLevel: 'INFO', systemLogLevel: 'INFO' } },
 };
 
@@ -135,4 +135,14 @@ function gitVersion(): string {
   } catch {
     return String(Math.floor(Date.now() / 1000));
   }
+}
+
+/** Server settings to copy from this shell into the revision, only when set. */
+function passThrough(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const name of ['REQUIRE_BUILDER_ID', 'DAILY_TIME_ZONE']) {
+    const value = process.env[name];
+    if (value !== undefined && value !== '') out[name] = value;
+  }
+  return out;
 }
