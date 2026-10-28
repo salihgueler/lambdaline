@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LambdaLine traffic</title>
+<style>
+  :root {
+    --bg: #0b0d12; --panel: #141821; --line: #262c39; --text: #eef1f6; --muted: #8b93a7;
+    --accent: #ff9900; --good: #3ddc97; --warn: #ffb547; --bad: #ff5d6c; --new: #5ab0ff;
+    font-family: "Amazon Ember", "Ember Modern Text", "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); }
+  main { max-width: 1600px; margin: 0 auto; padding: 24px 32px 40px; display: grid; gap: 20px; }
+  header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+  h1 { font-size: 28px; margin: 0; font-weight: 700; }
+  .target { color: var(--muted); font-size: 16px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--bad); display: inline-block; margin-right: 6px; }
+  .dot.live { background: var(--good); }
+  .status { margin-left: auto; color: var(--muted); font-size: 14px; }
+  .controls { display: flex; gap: 28px; flex-wrap: wrap; align-items: center; }
+  .group { display: flex; gap: 6px; align-items: center; }
+  .group > span { color: var(--muted); font-size: 14px; margin-right: 6px; text-transform: uppercase; letter-spacing: .06em; }
+  button { font: inherit; font-size: 18px; padding: 10px 18px; border-radius: 10px; border: 1px solid var(--line);
+           background: var(--panel); color: var(--text); cursor: pointer; }
+  button:hover { border-color: var(--muted); }
+  button.on { background: var(--accent); border-color: var(--accent); color: #111; font-weight: 700; }
+  button.drop { border-color: var(--warn); color: var(--warn); }
+  .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px 22px; }
+  .stat b { display: block; font-size: 64px; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .stat small { color: var(--muted); font-size: 15px; }
+  .stat .sub { color: var(--muted); font-size: 15px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .body { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }
+  .panel h2 { font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin: 0 0 12px; font-weight: 600; }
+  .region { margin-bottom: 16px; }
+  .region h3 { font-size: 16px; margin: 0 0 8px; font-weight: 600; }
+  .region h3 span { color: var(--muted); font-weight: 400; }
+  .envs { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+  .env { border: 1px solid var(--line); border-radius: 8px; padding: 8px; position: relative; overflow: hidden; min-height: 62px; }
+  .env .fill { position: absolute; left: 0; bottom: 0; right: 0; background: rgba(255, 153, 0, .28); }
+  .env .n { position: relative; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .env .id { position: relative; font-size: 11px; color: var(--muted); }
+  .env.new { border-color: var(--new); }
+  .env.new::after { content: "new"; position: absolute; top: 6px; right: 6px; font-size: 10px; color: var(--new); font-weight: 700; text-transform: uppercase; }
+  .env.idle .n { color: var(--muted); }
+  .empty { color: var(--muted); font-size: 16px; }
+  dl { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; margin: 0 0 18px; font-size: 16px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  .bad { color: var(--bad); }
+  .err { color: var(--bad); font-size: 13px; word-break: break-word; min-height: 1em; }
+  @media (max-width: 1100px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .body { grid-template-columns: 1fr; } }
+  @media (prefers-reduced-motion: no-preference) { .env .fill { transition: height .6s ease; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>LambdaLine traffic</h1>
+    <span class="target" id="target"></span>
+    <span class="status"><span class="dot" id="dot"></span><span id="status">connecting</span></span>
+  </header>
+
+  <section class="controls" aria-label="Controls">
+    <div class="group" id="viewers"><span>Viewers</span></div>
+    <div class="group" id="laps"><span>Laps</span></div>
+    <div class="group"><button class="drop" id="drop" type="button">Drop 20% of streams</button></div>
+  </section>
+
+  <section class="stats">
+    <div class="stat"><small>Viewers connected</small><b id="s-viewers">0</b><div class="sub" id="s-viewers-sub"></div></div>
+    <div class="stat"><small>Execution environments</small><b id="s-envs">0</b><div class="sub" id="s-envs-sub"></div></div>
+    <div class="stat"><small>Streams per environment</small><b id="s-per">0</b><div class="sub" id="s-per-sub"></div></div>
+    <div class="stat"><small>Laps replayed per second</small><b id="s-laps">0</b><div class="sub" id="s-laps-sub"></div></div>
+  </section>
+
+  <section class="body">
+    <div class="panel">
+      <h2>Environments serving the streams</h2>
+      <div id="regions"><p class="empty">No traffic yet. Pick a viewer count above.</p></div>
+    </div>
+    <div class="panel">
+      <h2>Versions</h2>
+      <dl id="versions"></dl>
+      <h2>Latency, last 10 s</h2>
+      <dl id="latency"></dl>
+      <h2>Fresh environments</h2>
+      <dl id="cold"></dl>
+      <h2>Problems</h2>
+      <dl id="problems"></dl>
+      <div class="err" id="error"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  const VIEWER_STEPS = [0, 100, 500, 1000, 2000];
+  const LAP_STEPS = [0, 2, 10, 25];
+  const $ = (id) => document.getElementById(id);
+  const fmt = (n) => n === null || n === undefined ? '-' : Number(n).toLocaleString('en-US');
+  const ms = (n) => n === null || n === undefined ? '-' : `${n} ms`;
+  let last = null;
+
+  function control(body) {
+    return fetch('/control', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  }
+
+  function buttons(groupId, steps, label, key) {
+    const group = $(groupId);
+    for (const step of steps) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.value = String(step);
+      b.textContent = step === 0 ? 'Off' : label(step);
+      b.addEventListener('click', () => control({ [key]: step }));
+      group.appendChild(b);
+    }
+  }
+  buttons('viewers', VIEWER_STEPS, (n) => n.toLocaleString('en-US'), 'viewers');
+  buttons('laps', LAP_STEPS, (n) => `${n}/s`, 'runsPerSecond');
+  $('drop').addEventListener('click', () => control({ drop: 0.2 }));
+
+  function mark(groupId, value) {
+    for (const b of $(groupId).querySelectorAll('button')) b.classList.toggle('on', Number(b.dataset.value) === value);
+  }
+
+  function rows(dl, pairs) {
+    dl.replaceChildren();
+    for (const [k, v, cls] of pairs) {
+      const dt = document.createElement('dt'); dt.textContent = k;
+      const dd = document.createElement('dd'); dd.textContent = v; if (cls) dd.className = cls;
+      dl.append(dt, dd);
+    }
+  }
+
+  function render(s) {
+    $('target').textContent = `${s.label} \u00b7 ${s.circuit}`;
+    mark('viewers', s.target.viewers);
+    mark('laps', s.target.runsPerSecond);
+
+    const busy = s.environments.filter((e) => e.streams > 0);
+    $('s-viewers').textContent = fmt(s.viewers.open);
+    $('s-viewers-sub').textContent = `target ${fmt(s.target.viewers)}${s.viewers.connecting ? `, ${fmt(s.viewers.connecting)} connecting` : ''}`;
+    $('s-envs').textContent = fmt(s.environments.length);
+    $('s-envs-sub').textContent = `${fmt(busy.length)} holding streams, ${Object.keys(s.regions).length} Regions`;
+    const per = busy.length ? Math.round(s.viewers.open / busy.length) : 0;
+    $('s-per').textContent = fmt(per);
+    $('s-per-sub').textContent = busy.length ? `most on one: ${fmt(Math.max(...busy.map((e) => e.streams)))}` : '';
+    $('s-laps').textContent = fmt(s.runs.perSecond);
+    $('s-laps-sub').textContent = s.runs.replayP50 === null ? '' : `server replay ${s.runs.replayP50} ms per lap`;
+
+    const byRegion = new Map();
+    for (const e of s.environments) {
+      if (!byRegion.has(e.region)) byRegion.set(e.region, []);
+      byRegion.get(e.region).push(e);
+    }
+    const regions = $('regions');
+    regions.replaceChildren();
+    if (byRegion.size === 0) {
+      const p = document.createElement('p'); p.className = 'empty'; p.textContent = 'No traffic yet. Pick a viewer count above.';
+      regions.appendChild(p);
+    }
+    const scale = Math.max(96, ...s.environments.map((e) => e.streams));
+    for (const [region, envs] of byRegion) {
+      const block = document.createElement('div'); block.className = 'region';
+      const h = document.createElement('h3'); h.textContent = `${region} `;
+      const meta = document.createElement('span');
+      meta.textContent = `${envs.length} environments, ${fmt(s.regions[region] ?? 0)} streams`;
+      h.appendChild(meta);
+      const grid = document.createElement('div'); grid.className = 'envs';
+      for (const e of envs) {
+        const tile = document.createElement('div');
+        tile.className = `env${e.isNew ? ' new' : ''}${e.streams === 0 ? ' idle' : ''}`;
+        tile.title = `${e.id} \u00b7 ${e.version} \u00b7 up ${e.ageSeconds} s`;
+        const fill = document.createElement('div'); fill.className = 'fill'; fill.style.height = `${Math.round((e.streams / scale) * 100)}%`;
+        const n = document.createElement('div'); n.className = 'n'; n.textContent = fmt(e.streams);
+        const id = document.createElement('div'); id.className = 'id'; id.textContent = e.id;
+        tile.append(fill, n, id);
+        grid.appendChild(tile);
+      }
+      block.append(h, grid);
+      regions.appendChild(block);
+    }
+
+    const share = (counts) => {
+      const total = Object.values(counts).reduce((a, b) => a + b, 0);
+      return Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([v, n]) => [v, `${Math.round((n / total) * 100)}%`]);
+    };
+    const v = [
+      ...share(s.versions.requests).map(([k, p]) => [`${k}, requests`, p]),
+      ...share(s.versions.streams).map(([k, p]) => [`${k}, streams`, p]),
+    ];
+    rows($('versions'), v.length ? v : [['none yet', '-']]);
+    rows($('latency'), [
+      ['Lap post p50 / p99', `${ms(s.runs.p50)} / ${ms(s.runs.p99)}`],
+      ['Server replay p50', ms(s.runs.replayP50)],
+      ['whoami p50 / p99', `${ms(s.whoami.p50)} / ${ms(s.whoami.p99)}`],
+    ]);
+    rows($('cold'), s.coldStarts.length
+      ? s.coldStarts.map((c) => [`${c.region} ${c.id}`, `${c.secondsAgo} s ago`])
+      : [['none yet', '-']]);
+    rows($('problems'), [
+      ['Laps rejected (4xx)', fmt(s.runs.rejected), s.runs.rejected ? 'bad' : ''],
+      ['Throttled (429)', fmt(s.runs.throttled), s.runs.throttled ? 'bad' : ''],
+      ['Errors (5xx, network)', fmt(s.runs.errors), s.runs.errors ? 'bad' : ''],
+      ['Stream failures per minute', fmt(s.viewers.failuresPerMinute), s.viewers.failuresPerMinute ? 'bad' : ''],
+      ['Reconnects per minute', fmt(s.viewers.reconnectsPerMinute)],
+    ]);
+    $('error').textContent = s.lastError ?? '';
+  }
+
+  function connect() {
+    const es = new EventSource('/events');
+    es.onopen = () => { $('dot').classList.add('live'); $('status').textContent = 'live'; };
+    es.onerror = () => { $('dot').classList.remove('live'); $('status').textContent = 'reconnecting'; };
+    es.onmessage = (ev) => { last = JSON.parse(ev.data); render(last); };
+  }
+  connect();
+})();
+</script>
+</body>
+</html>
