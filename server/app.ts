@@ -2,6 +2,7 @@
  * HTTP routes. Plain Hono: nothing here knows it runs on Lambda.
  */
 import { Hono } from 'hono';
+import { randomUUID } from 'node:crypto';
 import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import { decodeInputs, encodeInputs } from '../shared/codec.ts';
@@ -43,6 +44,8 @@ export function createApp(opts: AppOptions) {
   const dailyTimeZone = opts.dailyTimeZone ?? DEFAULT_DAILY_TIME_ZONE;
   const dayOf = dayFormatter(dailyTimeZone);
   const startedAt = now();
+  // Names this execution environment, so a client can count how many environments serve it.
+  const environmentId = randomUUID().slice(0, 8);
   let requestsServed = 0;
 
   // Circuits are fixed, so each environment builds a circuit (and its Pacer
@@ -107,6 +110,7 @@ export function createApp(opts: AppOptions) {
       region,
       version,
       store: store.kind,
+      environmentId,
       environmentAgeSeconds: Math.round((now() - startedAt) / 1000),
       requestsServed,
       liveConnections: hub.connections,
@@ -312,7 +316,10 @@ export function createApp(opts: AppOptions) {
         open = false;
         wake?.();
       });
-      await stream.writeSSE({ event: 'hello', data: JSON.stringify({ region, version, connections: hub.connections }) });
+      await stream.writeSSE({
+        event: 'hello',
+        data: JSON.stringify({ region, version, environmentId, environmentAgeSeconds: Math.round((now() - startedAt) / 1000), connections: hub.connections }),
+      });
       // Close politely before the revision timeout so the browser reconnects
       // on its own schedule instead of seeing a cut stream.
       const closeAt = Date.now() + 240_000;

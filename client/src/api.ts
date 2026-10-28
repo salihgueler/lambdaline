@@ -62,6 +62,7 @@ export interface WhoAmI {
   region: string;
   version: string;
   store: string;
+  environmentId: string;
   environmentAgeSeconds: number;
   requestsServed: number;
   liveConnections: number;
