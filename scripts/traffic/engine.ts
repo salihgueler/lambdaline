@@ -35,6 +35,8 @@ interface Stream {
   environmentId: string | null;
   region: string | null;
   version: string | null;
+  /** The server said bye: this stream is ending on schedule. */
+  sawBye: boolean;
 }
 
 interface EnvironmentSeen {
@@ -176,7 +178,7 @@ export class Engine {
   }
 
   private openStream(): void {
-    const stream: Stream = { abort: new AbortController(), state: 'connecting', environmentId: null, region: null, version: null };
+    const stream: Stream = { abort: new AbortController(), state: 'connecting', environmentId: null, region: null, version: null, sawBye: false };
     this.streams.add(stream);
     void this.runStream(stream);
   }
@@ -209,7 +211,9 @@ export class Engine {
         }
       }
     } catch (err) {
-      if (!stream.abort.signal.aborted) {
+      // After the server's bye the connection closing is the normal end of a stream,
+      // even when Node reports it as an error ("terminated"). Only count real failures.
+      if (!stream.abort.signal.aborted && !stream.sawBye) {
         failed = true;
         this.lastError = `live stream: ${err instanceof Error ? err.message : String(err)}`;
       }
@@ -233,6 +237,10 @@ export class Engine {
     for (const line of frame.split('\n')) {
       if (line.startsWith('event:')) event = line.slice(6).trim();
       else if (line.startsWith('data:')) data += line.slice(5).trim();
+    }
+    if (event === 'bye') {
+      stream.sawBye = true;
+      return;
     }
     if (event !== 'hello' || data === '') return;
     const hello = JSON.parse(data) as { region?: string; version?: string; environmentId?: string; environmentAgeSeconds?: number };

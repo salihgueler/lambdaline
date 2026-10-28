@@ -23,6 +23,8 @@ const HOST = '127.0.0.1';
 const port = Number(process.env.TRAFFIC_PORT ?? 4646);
 const target = new URL(process.argv[2] ?? process.env.TRAFFIC_TARGET ?? SESSION_COPY);
 const circuit = process.env.TRAFFIC_CIRCUIT ?? 'duomo';
+// How many new viewers a second when the target goes up. A real crowd arrives over seconds, not at once.
+const ramp = Number(process.env.TRAFFIC_RAMP ?? 200);
 
 if (target.protocol !== 'https:' && target.hostname !== '127.0.0.1') throw new Error('target must be https, or a local server on 127.0.0.1');
 if (PROTECTED.domains.includes(target.hostname)) {
@@ -30,13 +32,20 @@ if (PROTECTED.domains.includes(target.hostname)) {
   process.exit(1);
 }
 if (!circuitById(circuit)) throw new Error(`unknown circuit ${circuit}; default is ${DEFAULT_CIRCUIT}`);
+if (!Number.isFinite(ramp) || ramp < 1 || ramp > 1000) throw new Error('TRAFFIC_RAMP must be 1-1000 viewers a second');
 
 // The page names the target without printing its address, so it can be on screen.
 const label = target.origin === SESSION_COPY ? 'lambdaline-reinvent, global endpoint' : target.hostname.endsWith('.on.aws') ? 'web function endpoint' : target.host;
 
-const engine = new Engine(target, circuit);
+const engine = new Engine(target, circuit, ramp);
 engine.start();
 const page = await readFile(join(import.meta.dirname, 'page.html'), 'utf8');
+const fontDir = join(import.meta.dirname, '..', '..', 'node_modules', '@fontsource', 'ibm-plex-mono', 'files');
+const FONTS = new Map<string, Buffer>();
+for (const weight of [400, 500, 700]) {
+  const name = `ibm-plex-mono-latin-${weight}-normal.woff2`;
+  FONTS.set(`/fonts/${name}`, await readFile(join(fontDir, name)));
+}
 const allowedHosts = new Set([`${HOST}:${port}`, `localhost:${port}`]);
 const allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
 
@@ -61,8 +70,18 @@ const server = createServer(async (req, res) => {
   const path = new URL(req.url ?? '/', `http://${HOST}`).pathname;
 
   if (req.method === 'GET' && path === '/') {
-    res.setHeader('content-security-policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'");
+    res.setHeader(
+      'content-security-policy',
+      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+    );
     return send(res, 200, 'text/html; charset=utf-8', page);
+  }
+
+  // The game's own font, from its dev dependency. Only these three files.
+  const font = FONTS.get(path);
+  if (req.method === 'GET' && font) {
+    res.writeHead(200, { 'content-type': 'font/woff2', 'cache-control': 'max-age=86400' });
+    return res.end(font);
   }
 
   if (req.method === 'GET' && path === '/events') {
