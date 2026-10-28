@@ -11,17 +11,20 @@ const REV = new Int16Array(128).fill(-1);
 for (let i = 0; i < B64.length; i++) REV[B64.charCodeAt(i)] = i;
 
 function toBase64Url(bytes: Uint8Array): string {
-  let out = '';
+  // Collect the characters and join once. Building the string with += leaves
+  // V8 a rope of thousands of tiny pieces, about 25 times the string's size,
+  // and a store that keeps the string keeps the whole rope.
+  const out: string[] = [];
   for (let i = 0; i < bytes.length; i += 3) {
     const a = bytes[i];
     const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
     const c = i + 2 < bytes.length ? bytes[i + 2] : 0;
     const n = (a << 16) | (b << 8) | c;
-    out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63];
-    if (i + 1 < bytes.length) out += B64[(n >> 6) & 63];
-    if (i + 2 < bytes.length) out += B64[n & 63];
+    out.push(B64[(n >> 18) & 63], B64[(n >> 12) & 63]);
+    if (i + 1 < bytes.length) out.push(B64[(n >> 6) & 63]);
+    if (i + 2 < bytes.length) out.push(B64[n & 63]);
   }
-  return out;
+  return out.join('');
 }
 
 function fromBase64Url(text: string): Uint8Array | null {
