@@ -37,7 +37,7 @@ test('aliases are lower-cased, lose a leading @, and must be letters and digits'
   assert.equal(normalizeBuilderId(' @SalihGueler '), 'salihgueler');
   assert.equal(normalizeBuilderId('salih.g'), null);
   assert.equal(normalizeBuilderId('s'), null);
-  assert.equal(normalizeBuilderId('a'.repeat(17)), null);
+  assert.equal(normalizeBuilderId('a'.repeat(40)), 'a'.repeat(40), 'no length cap: builder.aws.com decides');
 });
 
 test('the checker maps 200 and 404 and caches the answer', async () => {

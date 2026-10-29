@@ -212,7 +212,7 @@ export function createApp(opts: AppOptions) {
       if ((await builderIds.check(alias)) === 'invalid') return c.json({ error: `${alias} is not an alias on builder.aws.com` }, 400);
       name = alias;
     }
-    if (!NAME_RE.test(name)) return c.json({ error: 'name must be 2-16 letters, digits, spaces, dots, dashes or underscores' }, 400);
+    if (!NAME_RE.test(name)) return c.json({ error: 'name must be at least 2 letters, digits, spaces, dots, dashes or underscores' }, 400);
     const inputs = typeof body.inputs === 'string' ? decodeInputs(body.inputs) : null;
     if (!inputs) return c.json({ error: 'malformed input log' }, 400);
 

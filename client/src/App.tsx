@@ -379,6 +379,22 @@ export function App() {
     engine.current?.startAttract();
   }, []);
 
+  // Hand the game to the next person: forget this driver's Builder ID and go
+  // back to the board with the field empty and focused.
+  const nameInput = useRef<HTMLInputElement>(null);
+  const focusName = useRef(false);
+  const newDriver = useCallback(() => {
+    local.setName('');
+    setName('');
+    focusName.current = true;
+    toMenu();
+  }, [toMenu]);
+  useEffect(() => {
+    if (mode !== 'attract' || !focusName.current) return;
+    focusName.current = false;
+    nameInput.current?.focus();
+  }, [mode]);
+
   // Submit a finished run for verification.
   useEffect(() => {
     if (!finish || !circuit) return;
@@ -449,6 +465,11 @@ export function App() {
       }
       if (e.code === 'Escape' && mode === 'finished') toMenu();
       if (e.code === 'KeyP' && mode === 'finished') void share();
+      if (e.code === 'KeyN' && mode === 'finished') {
+        // Without this the N lands in the Builder ID field newDriver() focuses.
+        e.preventDefault();
+        newDriver();
+      }
       if (e.code === 'KeyR' && mode === 'finished') {
         setFinish(null);
         setVerify({ state: 'idle' });
@@ -456,7 +477,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [muted, mode, race, toMenu, circuitId, liveryId, share]);
+  }, [muted, mode, race, toMenu, newDriver, circuitId, liveryId, share]);
 
   // Race again picks up your fresh ghost.
   const raceAgain = useCallback(async () => {
@@ -616,14 +637,14 @@ export function App() {
               <label className="field">
                 <span className="label">{builderIds ? 'Builder ID' : 'Driver tag'}</span>
                 <input
+                  ref={nameInput}
                   value={name}
                   onChange={(e) => {
                     const v = e.target.value;
                     // Builder IDs are lower-case letters and digits, so type straight into that shape.
-                    setName(builderIds ? v.replace(/^@/, '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16) : v.slice(0, 16));
+                    setName(builderIds ? v.replace(/^@/, '').toLowerCase().replace(/[^a-z0-9]/g, '') : v);
                   }}
                   placeholder={builderIds ? 'YOUR BUILDER ID' : 'YOUR NAME'}
-                  maxLength={builderIds ? 17 : 16}
                   autoComplete={builderIds ? 'username' : 'nickname'}
                   autoCapitalize="none"
                   style={builderIds ? { textTransform: 'none' } : undefined}
@@ -639,7 +660,7 @@ export function App() {
                   </span>
                 ) : (
                   <span className={`hint ${name && !nameOk ? 'err' : ''}`}>
-                    {name && !nameOk ? '2-16 letters, digits, spaces, . _ -' : 'Shown on the board and above your ghost.'}
+                    {name && !nameOk ? 'At least 2 letters, digits, spaces, . _ -' : 'Shown on the board and above your ghost.'}
                   </span>
                 )}
               </label>
@@ -813,7 +834,7 @@ export function App() {
         </div>
       )}
 
-      {mode === 'finished' && finish && <FinishCard finish={finish} verify={verify} myBest={myBest} onAgain={raceAgain} onMenu={toMenu} onShare={share} shareState={shareState} />}
+      {mode === 'finished' && finish && <FinishCard finish={finish} verify={verify} myBest={myBest} onAgain={raceAgain} onMenu={toMenu} onNewDriver={newDriver} onShare={share} shareState={shareState} />}
 
       <div className="ticker" aria-live="polite">
         {toasts.map((t) => (
@@ -906,6 +927,7 @@ function FinishCard({
   myBest,
   onAgain,
   onMenu,
+  onNewDriver,
   onShare,
   shareState,
 }: {
@@ -914,6 +936,7 @@ function FinishCard({
   myBest: { ticks: number } | null;
   onAgain: () => void;
   onMenu: () => void;
+  onNewDriver: () => void;
   onShare: () => void;
   shareState: 'idle' | 'working' | 'saved' | 'shared' | 'failed';
 }) {
@@ -980,6 +1003,9 @@ function FinishCard({
           </button>
           <button className="btn" onClick={onMenu}>
             Board <kbd>ESC</kbd>
+          </button>
+          <button className="btn" onClick={onNewDriver}>
+            New driver <kbd>N</kbd>
           </button>
         </div>
         <button className="btn share" onClick={onShare} disabled={shareState === 'working'}>

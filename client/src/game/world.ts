@@ -133,8 +133,9 @@ const padFragment = /* glsl */ `
   varying float vFog;
   void main() {
     vec2 p = vUv;
-    // Chevrons pointing forward, scrolling.
-    float c = fract(p.y * 3.0 - abs(p.x - 0.5) * 1.6 - uTime * 2.2);
+    // Chevrons pointing forward, scrolling. v runs in the driving direction, so
+    // adding the |x| term puts each V's tip at the front edge.
+    float c = fract(p.y * 3.0 + abs(p.x - 0.5) * 1.6 - uTime * 2.2);
     float chev = smoothstep(0.0, 0.08, c) * smoothstep(0.5, 0.38, c);
     float border = max(smoothstep(0.06, 0.0, min(p.x, 1.0 - p.x)), smoothstep(0.04, 0.0, min(p.y, 1.0 - p.y)));
     float a = max(chev * 0.85, border);
