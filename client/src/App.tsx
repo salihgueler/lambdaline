@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { decodeInputs } from '../../shared/codec.ts';
 import { INPUT_DOWN, INPUT_DRIFT, INPUT_LEFT, INPUT_RIGHT, INPUT_UP, formatTicks } from '../../shared/sim.ts';
-import { CIRCUITS, DEFAULT_CIRCUIT, circuitById } from '../../shared/circuits.ts';
+import { CIRCUITS, DEFAULT_CIRCUIT, LOCKED_CIRCUIT, circuitById } from '../../shared/circuits.ts';
 import type { Track } from '../../shared/track.ts';
 import { NAME_RE, entryId, nameKey, normalizeBuilderId } from '../../shared/entry.ts';
 import { api, live, local, type BuilderIdStatus, type CircuitInfo, type Entry, type LiveRun, type Period, type SubmitResult } from './api.ts';
@@ -85,6 +85,8 @@ export function App() {
   const [hud, setHud] = useState<HudState | null>(null);
   const [circuits, setCircuits] = useState<CircuitInfo[]>([]);
   const [circuitId, setCircuitId] = useState<string>(() => {
+    // A locked event build ignores ?circuit= and the circuit saved from an earlier visit.
+    if (LOCKED_CIRCUIT && circuitById(LOCKED_CIRCUIT)) return LOCKED_CIRCUIT;
     const wanted = new URLSearchParams(location.search).get('circuit') ?? local.circuit() ?? DEFAULT_CIRCUIT;
     return circuitById(wanted) ? wanted : DEFAULT_CIRCUIT;
   });
@@ -456,11 +458,13 @@ export function App() {
       // [ and ] (or 1-4 outside the name field) switch circuits on the title screen.
       // C picks the next car and Shift+C the previous one.
       if (mode === 'attract' && !(e.target instanceof HTMLInputElement)) {
-        const i = CIRCUITS.findIndex((c) => c.id === circuitId);
-        if (e.code === 'BracketRight') setCircuitId(CIRCUITS[(i + 1) % CIRCUITS.length].id);
-        if (e.code === 'BracketLeft') setCircuitId(CIRCUITS[(i - 1 + CIRCUITS.length) % CIRCUITS.length].id);
-        const digit = /^Digit([1-9])$/.exec(e.code);
-        if (digit && CIRCUITS[Number(digit[1]) - 1]) setCircuitId(CIRCUITS[Number(digit[1]) - 1].id);
+        if (!LOCKED_CIRCUIT) {
+          const i = CIRCUITS.findIndex((c) => c.id === circuitId);
+          if (e.code === 'BracketRight') setCircuitId(CIRCUITS[(i + 1) % CIRCUITS.length].id);
+          if (e.code === 'BracketLeft') setCircuitId(CIRCUITS[(i - 1 + CIRCUITS.length) % CIRCUITS.length].id);
+          const digit = /^Digit([1-9])$/.exec(e.code);
+          if (digit && CIRCUITS[Number(digit[1]) - 1]) setCircuitId(CIRCUITS[Number(digit[1]) - 1].id);
+        }
         if (e.code === 'KeyC') setLiveryId(cycleLivery(liveryId, e.shiftKey ? -1 : 1).id);
       }
       if (e.code === 'Escape' && mode === 'finished') toMenu();
@@ -583,6 +587,7 @@ export function App() {
                     role="tab"
                     aria-selected={c.id === circuit.id}
                     className={`pick ${c.id === circuit.id ? 'on' : ''}`}
+                    disabled={LOCKED_CIRCUIT !== null && c.id !== LOCKED_CIRCUIT}
                     onClick={() => setCircuitId(c.id)}
                     title={c.name}
                   >
@@ -595,9 +600,11 @@ export function App() {
                 <span className="circuit-no">
                   CIRCUIT {String(circuit.number).padStart(2, '0')} / {String(circuits.length).padStart(2, '0')}
                 </span>
-                <span className="label">
-                  <kbd>[</kbd> <kbd>]</kbd> switch
-                </span>
+                {!LOCKED_CIRCUIT && (
+                  <span className="label">
+                    <kbd>[</kbd> <kbd>]</kbd> switch
+                  </span>
+                )}
               </div>
               <div className="circuit-name">{circuit.name}</div>
               <div className="circuit-blurb">{circuit.blurb}</div>

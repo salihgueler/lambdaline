@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { circuitById } from '../shared/circuits.ts';
+import { LOCKED_CIRCUIT, circuitById } from '../shared/circuits.ts';
 import { TRACK_HALF_WIDTH } from '../shared/track.ts';
 import { liveryById } from '../client/src/game/liveries.ts';
 import { AURORA_DISTANCE, buildAurora } from '../client/src/game/world.ts';
@@ -120,4 +120,9 @@ test('the northern lights are three curtains, green at the hem, hung far beyond 
   }
   // The circuit is about 600 m across; the curtains hang several times further out.
   assert.ok(AURORA_DISTANCE > 2000 && AURORA_DISTANCE < 4500);
+});
+
+test('the event build is held on the Malmö circuit', () => {
+  assert.equal(LOCKED_CIRCUIT, 'malmo');
+  assert.ok(circuitById(LOCKED_CIRCUIT!), 'the locked circuit exists');
 });

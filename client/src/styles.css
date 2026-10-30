@@ -250,6 +250,16 @@ input:focus-visible {
   border-color: rgba(125, 249, 255, 0.4);
 }
 
+.pick:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.pick:disabled:hover {
+  color: var(--muted);
+  border-color: rgba(125, 249, 255, 0.16);
+}
+
 .pick.on {
   color: var(--text);
   background: rgba(125, 249, 255, 0.12);
