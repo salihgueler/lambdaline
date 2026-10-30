@@ -285,7 +285,15 @@ export interface World {
   dispose(): void;
 }
 
-export function buildSky(scene: THREE.Scene, fog: THREE.Color): { update(t: number): void; setMoon(at: THREE.Vector3 | null): void; objects: THREE.Object3D[] } {
+/** The sky and the things in it a circuit can swap: Milan's moon, Malmö's northern lights. */
+export interface Sky {
+  update(t: number): void;
+  setMoon(at: THREE.Vector3 | null): void;
+  setAurora(at: THREE.Vector3 | null): void;
+  objects: THREE.Object3D[];
+}
+
+export function buildSky(scene: THREE.Scene, fog: THREE.Color): Sky {
   const glowDir = new THREE.Vector3(-0.6, 0.12, -0.78).normalize();
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(5000, 48, 24),
@@ -417,19 +425,111 @@ export function buildSky(scene: THREE.Scene, fog: THREE.Color): { update(t: numb
   moon.visible = false;
   scene.add(moon);
 
-  const mats = [sky.material, starMat, clouds.material] as THREE.ShaderMaterial[];
+  // Malmö's sky: curtains of northern lights low over the horizon, placed by
+  // the engine behind the Turning Torso. Hidden on the other circuits.
+  const aurora = buildAurora();
+  aurora.group.visible = false;
+  scene.add(aurora.group);
+
+  let moonOn = false;
+  let auroraOn = false;
+  const mats = [sky.material, starMat, clouds.material, ...aurora.materials] as THREE.ShaderMaterial[];
   return {
-    objects: [sky, stars, planet, clouds, moon],
+    objects: [sky, stars, planet, clouds, moon, aurora.group],
     update(t: number) {
       for (const m of mats) m.uniforms.uTime.value = t;
       planet.rotation.y = t * 0.004;
     },
     setMoon(at: THREE.Vector3 | null) {
-      moon.visible = at !== null;
-      planet.visible = at === null;
+      moonOn = at !== null;
+      moon.visible = moonOn;
+      planet.visible = !moonOn && !auroraOn;
       if (at) moon.position.copy(at);
     },
+    setAurora(at: THREE.Vector3 | null) {
+      auroraOn = at !== null;
+      aurora.group.visible = auroraOn;
+      planet.visible = !moonOn && !auroraOn;
+      if (at) {
+        aurora.group.position.copy(at);
+        // Face the circuit, which sits around the origin.
+        aurora.group.lookAt(0, at.y, 0);
+      }
+    },
   };
+}
+
+/** How far away the curtains hang, so the engine and the tests agree. */
+export const AURORA_DISTANCE = 2600;
+
+const auroraVertex = /* glsl */ `
+  uniform float uTime;
+  uniform float uSeed;
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    vec3 p = position;
+    // Folds that drift slowly along the curtain, and a bend toward the circuit.
+    p.z += sin(p.x * 0.004 + uTime * 0.12 + uSeed) * 70.0 + sin(p.x * 0.011 - uTime * 0.08 + uSeed * 2.0) * 25.0;
+    p.z += p.x * p.x / ${(2 * 2600).toFixed(1)};
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+  }
+`;
+
+const auroraFragment = /* glsl */ `
+  uniform float uTime;
+  uniform float uSeed;
+  uniform vec3 uLow;
+  uniform vec3 uHigh;
+  uniform float uStrength;
+  varying vec2 vUv;
+  void main() {
+    // Bright along the lower hem, fading upward, in vertical rays that shimmer.
+    float hem = smoothstep(0.0, 0.07, vUv.y) * pow(1.0 - vUv.y, 1.7);
+    float rays = 0.55 + 0.45 * sin(vUv.x * 190.0 + sin(vUv.x * 21.0 + uSeed) * 4.0 + uTime * 0.35);
+    float ends = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x);
+    float pulse = 0.8 + 0.2 * sin(uTime * 0.25 + uSeed * 3.0);
+    vec3 col = mix(uLow, uHigh, smoothstep(0.3, 0.95, vUv.y));
+    float a = hem * rays * ends * pulse * uStrength;
+    gl_FragColor = vec4(col * a, a);
+  }
+`;
+
+/** Three curtains of northern lights, green at the hem and violet at the top. */
+export function buildAurora(): { group: THREE.Group; materials: THREE.ShaderMaterial[] } {
+  const group = new THREE.Group();
+  group.name = 'aurora';
+  const materials: THREE.ShaderMaterial[] = [];
+  const curtains: Array<{ w: number; h: number; x: number; y: number; z: number; seed: number; strength: number }> = [
+    { w: 3200, h: 760, x: 0, y: 520, z: 0, seed: 0.3, strength: 0.75 },
+    { w: 2400, h: 560, x: -700, y: 430, z: -300, seed: 1.7, strength: 0.5 },
+    { w: 2200, h: 620, x: 800, y: 470, z: -450, seed: 3.1, strength: 0.45 },
+  ];
+  for (const c of curtains) {
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: auroraVertex,
+      fragmentShader: auroraFragment,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      fog: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uSeed: { value: c.seed },
+        uLow: { value: new THREE.Color(0x35ff9e) },
+        uHigh: { value: new THREE.Color(0x8a5cff) },
+        uStrength: { value: c.strength },
+      },
+    });
+    materials.push(mat);
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(c.w, c.h, 160, 1), mat);
+    mesh.position.set(c.x, c.y, c.z);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = -5;
+    group.add(mesh);
+  }
+  return { group, materials };
 }
 
 /** A pale moon with soft darker seas, drawn from bytes so it also builds in Node. */

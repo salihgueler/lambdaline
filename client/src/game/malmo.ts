@@ -1,7 +1,8 @@
 /**
  * Malmö for the longship circuit: the Øresund Bridge carrying the keel
  * straight, the Turning Torso ahead on the left as you come off the bridge,
- * and the longship's striped sail standing inside the sail loop. Scenery only,
+ * the longship's striped sail standing inside the sail loop and its dragon
+ * figurehead past the snout hairpin. Scenery only,
  * like Milan: none of it touches the physics, and nothing here stands on the road.
  */
 import * as THREE from 'three';
@@ -81,6 +82,7 @@ interface MalmoMaterials {
   deck: THREE.MeshStandardMaterial;
   sail: THREE.MeshStandardMaterial;
   wood: THREE.MeshStandardMaterial;
+  eye: THREE.MeshBasicMaterial;
 }
 
 // Shared between builds, like Milan's. World.dispose frees geometry only.
@@ -116,6 +118,7 @@ function materials(): MalmoMaterials {
       side: THREE.DoubleSide,
     }),
     wood: new THREE.MeshStandardMaterial({ color: 0x4a3322, roughness: 0.8, emissive: 0x1a0f08, emissiveIntensity: 0.6 }),
+    eye: new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffb030).multiplyScalar(2), toneMapped: false }),
   };
   return mats;
 }
@@ -147,7 +150,7 @@ function sailTexture(): THREE.DataTexture {
 export function buildMalmo(track: Track): THREE.Group {
   const malmo = new THREE.Group();
   malmo.name = 'malmo';
-  malmo.add(placeBridge(track), placeTorso(track), placeSail(track));
+  malmo.add(placeBridge(track), placeTorso(track), placeSail(track), placeDragon(track));
   return malmo;
 }
 
@@ -469,4 +472,107 @@ export function sailClearance(track: Track): number {
     best = Math.min(best, Math.hypot(dx, dz) - TRACK_HALF_WIDTH);
   }
   return best;
+}
+
+// ---------------------------------------------------------------------------
+// The dragon figurehead
+
+/**
+ * The dragon's head in profile, carved from one thick plank the way Viking
+ * prow heads were (the Oseberg ship's is a serpent). Local x points where it
+ * looks, y is up from the road, meters before DRAGON_SCALE. Ours, not a copy.
+ */
+const DRAGON_PROFILE: Array<[number, number]> = [
+  [0, 0], // back of the neck, at road height; the post carries on down
+  [-1, 10],
+  [0, 18],
+  [3, 25], // the neck curving forward
+  [6, 29], // back of the skull
+  [3, 36], // horn, swept back
+  [9, 31],
+  [11, 34], // crest spike
+  [13, 31.5],
+  [16, 33], // brow over the eye
+  [22, 32], // top of the snout
+  [27, 30.5], // nose
+  [26.5, 28.5], // upper lip
+  [23.5, 28],
+  [22.5, 26.4], // fang
+  [21.5, 27.8],
+  [16, 26.5], // corner of the open mouth
+  [24, 25.6], // lower jaw
+  [25, 24], // chin
+  [17, 22], // under the jaw
+  [11, 21], // throat
+  [8, 15],
+  [7, 8],
+  [7, 0], // front of the neck
+];
+const DRAGON_SCALE = 1.3;
+const DRAGON_EYE: [number, number] = [18, 30.5];
+/** Plank thickness, before the bevel. */
+const DRAGON_DEPTH = 4;
+/** How far past the snout's corner, in drawing units, and which way it looks there. */
+const DRAGON_AT: [number, number] = [855, 125];
+/** Out from the snout and up the drawing, so you see it side on as you brake for the hairpin. */
+const DRAGON_LOOK: [number, number] = [0.5, -1];
+
+/** The figurehead at 1:1, its neck foot at the origin, looking along +x. */
+export function buildDragonModel(): THREE.Group {
+  const k = materials();
+  const shape = new THREE.Shape(DRAGON_PROFILE.map(([x, y]) => new THREE.Vector2(x * DRAGON_SCALE, y * DRAGON_SCALE)));
+  const head = new THREE.ExtrudeGeometry(shape, { depth: DRAGON_DEPTH, bevelEnabled: true, bevelThickness: 0.6, bevelSize: 0.6, bevelSegments: 2 });
+  head.translate(0, 0, -DRAGON_DEPTH / 2);
+  const group = new THREE.Group();
+  group.name = 'dragon-figurehead';
+  group.add(new THREE.Mesh(head, k.wood));
+  group.add(new THREE.LineSegments(new THREE.EdgesGeometry(head, 30), k.neon));
+  // Glowing eyes on both faces of the plank.
+  const eyes: THREE.BufferGeometry[] = [];
+  for (const s of [1, -1]) {
+    eyes.push(new THREE.SphereGeometry(1.1, 12, 8).translate(DRAGON_EYE[0] * DRAGON_SCALE, DRAGON_EYE[1] * DRAGON_SCALE, s * (DRAGON_DEPTH / 2 + 0.5)));
+  }
+  group.add(new THREE.Mesh(merge(eyes), k.eye));
+  return group;
+}
+
+/** Where the figurehead stands and which way it turns. */
+export function dragonSite(track: Track): { position: THREE.Vector3; yaw: number } {
+  const p = longshipPoint(DRAGON_AT[0], DRAGON_AT[1]);
+  // Drawing to world flips both axes (world x = -screen x, z = -screen y).
+  const dx = -DRAGON_LOOK[0];
+  const dz = -DRAGON_LOOK[1];
+  let near = 0;
+  for (let i = 0; i < track.n; i++) if (Math.hypot(track.x[i] - p.x, track.z[i] - p.z) < Math.hypot(track.x[near] - p.x, track.z[near] - p.z)) near = i;
+  // Local +x turned onto (dx, dz): a turn of a about y takes +x to (cos a, -sin a).
+  return { position: new THREE.Vector3(p.x, track.y[near], p.z), yaw: Math.atan2(-dz, dx) };
+}
+
+/** The figurehead's outline on the ground plane, in world space, for the tests. */
+export function dragonFootprint(track: Track): Array<{ x: number; z: number }> {
+  const { position, yaw } = dragonSite(track);
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  const out: Array<{ x: number; z: number }> = [];
+  for (const [px] of DRAGON_PROFILE) {
+    for (const pz of [-DRAGON_DEPTH / 2 - 1, DRAGON_DEPTH / 2 + 1]) {
+      const x = px * DRAGON_SCALE;
+      out.push({ x: position.x + x * c + pz * s, z: position.z - x * s + pz * c });
+    }
+  }
+  return out;
+}
+
+function placeDragon(track: Track): THREE.Group {
+  const k = materials();
+  const { position, yaw } = dragonSite(track);
+  const root = new THREE.Group();
+  root.name = 'dragon';
+  root.position.copy(position);
+  root.rotation.y = yaw;
+  root.add(buildDragonModel());
+  // The stem post the head is carved onto, down into the clouds.
+  const depth = position.y + 80;
+  root.add(new THREE.Mesh(box(7 * DRAGON_SCALE, depth, DRAGON_DEPTH, 3.5 * DRAGON_SCALE, -depth, 0), k.wood));
+  return root;
 }

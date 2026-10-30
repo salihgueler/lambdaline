@@ -20,7 +20,8 @@ import { galleriaSite } from './milan.ts';
 import { isCarId } from '../../../shared/cars.ts';
 import { COLORS, cssHex, ghostColors } from './palette.ts';
 import { nameTag } from './textures.ts';
-import { buildSky, buildTrack, surfaceAt, type World } from './world.ts';
+import { AURORA_DISTANCE, buildSky, buildTrack, surfaceAt, type Sky, type World } from './world.ts';
+import { torsoSite } from './malmo.ts';
 
 export type Mode = 'loading' | 'attract' | 'countdown' | 'race' | 'finished' | 'paused';
 
@@ -116,7 +117,7 @@ export class Engine {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(64, 1, 0.1, 9000);
   private readonly post: Post;
-  private readonly sky: { update(t: number): void; setMoon(at: THREE.Vector3 | null): void };
+  private readonly sky: Sky;
   private readonly sparks = new Sparks();
   private readonly controls = new Controls();
   readonly sound: Sound;
@@ -324,6 +325,15 @@ export class Engine {
     } else {
       this.sky.setMoon(null);
       this.galleria = null;
+    }
+    // Malmö gets northern lights behind the Turning Torso, seen ahead and to
+    // the left all the way down the bridge.
+    if (circuitId === 'malmo') {
+      const t = torsoSite(track);
+      const dir = new THREE.Vector3(t.x, 0, t.z).normalize();
+      this.sky.setAurora(dir.multiplyScalar(AURORA_DISTANCE));
+    } else {
+      this.sky.setAurora(null);
     }
     this.state = initialState(track);
     this.prev = cloneState(this.state);

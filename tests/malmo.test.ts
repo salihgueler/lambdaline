@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { circuitById } from '../shared/circuits.ts';
 import { TRACK_HALF_WIDTH } from '../shared/track.ts';
 import { liveryById } from '../client/src/game/liveries.ts';
+import { AURORA_DISTANCE, buildAurora } from '../client/src/game/world.ts';
 import {
   ANCHOR_TOP,
   BRIDGE,
@@ -12,7 +13,10 @@ import {
   TORSO_PLAZA_HALF,
   bridgeSite,
   buildMalmo,
+  buildDragonModel,
   buildTorsoModel,
+  dragonFootprint,
+  dragonSite,
   pylonInner,
   sailClearance,
   torsoFloorArea,
@@ -88,4 +92,32 @@ test('the Sverige car is the flag: blue with the yellow upright down the wing', 
   const se = liveryById('sverige');
   assert.equal(se.id, 'sverige');
   assert.deepEqual(se.wing, [0x005583, 0xffc200, 0x005583]);
+});
+
+test('the dragon figurehead stands past the snout hairpin, clear of the road', () => {
+  for (const p of dragonFootprint(track)) {
+    for (let i = 0; i < track.n; i++) {
+      const d = Math.hypot(track.x[i] - p.x, track.z[i] - p.z) - TRACK_HALF_WIDTH;
+      assert.ok(d > 8, `dragon ${d.toFixed(1)} m from the road at ${i}`);
+    }
+  }
+  // Close enough to see while braking: its neck is within 60 m of the road.
+  const { position } = dragonSite(track);
+  let near = Infinity;
+  for (let i = 0; i < track.n; i++) near = Math.min(near, Math.hypot(track.x[i] - position.x, track.z[i] - position.z));
+  assert.ok(near < 60, `dragon ${near.toFixed(0)} m from the road`);
+  const box = new THREE.Box3().setFromObject(buildDragonModel(), true);
+  assert.ok(box.max.y > 40 && box.max.y < 50, `dragon ${box.max.y.toFixed(1)} m tall`);
+});
+
+test('the northern lights are three curtains, green at the hem, hung far beyond the circuit', () => {
+  const { group, materials } = buildAurora();
+  assert.equal(group.name, 'aurora');
+  assert.equal(group.children.length, 3);
+  for (const m of materials) {
+    assert.equal(m.depthWrite, false);
+    assert.equal(m.fog, false);
+  }
+  // The circuit is about 600 m across; the curtains hang several times further out.
+  assert.ok(AURORA_DISTANCE > 2000 && AURORA_DISTANCE < 4500);
 });
