@@ -113,7 +113,7 @@ function materials(): MilanMaterials {
  * Four wide window bands across and eight floors up: dots a few pixels across
  * shimmered at 400 m, wide bands average out cleanly in the mipmaps.
  */
-function windowTexture(): THREE.DataTexture {
+export function windowTexture(): THREE.DataTexture {
   const size = 64;
   const cols = 4;
   const rows = 8;
@@ -150,12 +150,12 @@ function windowTexture(): THREE.DataTexture {
 }
 
 /** A box resting on y0, centered on x and z. */
-function box(w: number, h: number, d: number, x: number, y0: number, z: number): THREE.BufferGeometry {
+export function box(w: number, h: number, d: number, x: number, y0: number, z: number): THREE.BufferGeometry {
   return new THREE.BoxGeometry(w, h, d).translate(x, y0 + h / 2, z);
 }
 
 /** Merge geometries that may mix indexed and non-indexed buffers. */
-function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+export function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const flat = parts.map((g) => {
     const out = g.index ? g.toNonIndexed() : g;
     if (out !== g) g.dispose();
@@ -168,7 +168,7 @@ function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
 }
 
 /** Geometry sorted by material while a building is put together. */
-class Parts {
+export class Parts {
   private readonly lists = new Map<THREE.Material, THREE.BufferGeometry[]>();
   add(mat: THREE.Material, geo: THREE.BufferGeometry, m?: THREE.Matrix4): void {
     if (m) geo.applyMatrix4(m);
@@ -311,7 +311,7 @@ function octagon(parts: Parts, m: THREE.Matrix4): THREE.BufferGeometry {
  * `follow`, z also climbs with the road while y stays vertical, so slices of
  * the arm meet without steps on a slope and their walls still stand upright.
  */
-function frameAt(track: Track, i: number, follow = false): THREE.Matrix4 {
+export function frameAt(track: Track, i: number, follow = false): THREE.Matrix4 {
   const t = new THREE.Vector3(track.tx[i], 0, track.tz[i]).normalize();
   const up = new THREE.Vector3(0, 1, 0);
   const across = new THREE.Vector3().crossVectors(up, t);
@@ -381,7 +381,7 @@ export function placeGalleria(track: Track): THREE.Group {
 // Skyline
 
 /** Scale a geometry's UVs so one window tile covers about 24 m by 28 m (8 floors). */
-function windowsUv(geo: THREE.BufferGeometry, su: number, sv: number): THREE.BufferGeometry {
+export function windowsUv(geo: THREE.BufferGeometry, su: number, sv: number): THREE.BufferGeometry {
   const uv = geo.getAttribute('uv');
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * su, uv.getY(i) * sv);
   return geo;

@@ -1,9 +1,9 @@
 /**
  * Daily boards. Each day gets a fresh board next to the all-time one, and the
  * day turns over at midnight in one fixed time zone, so every Region agrees on
- * which day a run belongs to. Milan time by default, for Codemotion.
+ * which day a run belongs to. Malmö time by default, for Øredev.
  */
-export const DEFAULT_DAILY_TIME_ZONE = 'Europe/Rome';
+export const DEFAULT_DAILY_TIME_ZONE = 'Europe/Stockholm';
 
 /** Daily entries are deleted by the table's TTL a week after their day. */
 export const DAILY_KEEP_SECONDS = 8 * 86_400;

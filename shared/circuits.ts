@@ -23,11 +23,17 @@ export interface CircuitDef {
  * the right way round on the map.
  */
 function fromScreen(points: Array<[number, number]>, scale: number): Pt[] {
+  const at = screenFrame(points, scale);
+  return points.map(([x, y]) => at(x, y));
+}
+
+/** The same mapping for any point of the drawing, so scenery can be placed by it. */
+function screenFrame(points: Array<[number, number]>, scale: number): (x: number, y: number) => Pt {
   const xs = points.map((p) => p[0]);
   const ys = points.map((p) => p[1]);
   const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
   const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
-  return points.map(([x, y]) => ({ x: -(x - cx) * scale, z: -(y - cy) * scale }));
+  return (x, y) => ({ x: -(x - cx) * scale, z: -(y - cy) * scale });
 }
 
 // The AWS Lambda λ: a hooked top-left serif, the long stroke down to the
@@ -85,6 +91,38 @@ const DUOMO = fromScreen(
 );
 const DUOMO_RADII = [40, 22, 20, 22, 24, 26, 20, 26, 24, 22, 20, 22, 40];
 
+// A Viking longship from the side, stern on the left and prow on the right:
+// the long keel along the bottom, the stern post curling in at the top, the
+// square sail standing on the deck and the dragon's head with its snout
+// pointing forward. The tip of the stern curl and the snout are hairpins.
+const LONGSHIP_DRAWING: Array<[number, number]> = [
+  [150, 380], // keel, stern end
+  [30, 190], // stern post, outside
+  [70, 100], // top of the stern curl
+  [160, 125], // tip of the curl, turning back in
+  [130, 200], // stern post, inside
+  [230, 280], // deck, aft
+  [300, 270], // foot of the sail, aft
+  [290, 140], // yard, aft end
+  [530, 140], // yard, fore end
+  [520, 270], // foot of the sail, fore
+  [590, 280], // deck, fore
+  [640, 250], // back of the neck
+  [625, 130], // back of the head
+  [700, 70], // crest
+  [830, 125], // snout
+  [720, 180], // under the jaw
+  [735, 260], // front of the neck
+  [720, 380], // keel, prow end
+];
+const LONGSHIP_SCALE = 0.7;
+const LONGSHIP = fromScreen(LONGSHIP_DRAWING, LONGSHIP_SCALE);
+const LONGSHIP_RADII = [45, 30, 26, 22, 30, 40, 22, 24, 24, 22, 40, 30, 30, 30, 22, 26, 30, 45];
+/** Points of the longship drawing in world space, for the scenery that stands on it. */
+export const longshipPoint = screenFrame(LONGSHIP_DRAWING, LONGSHIP_SCALE);
+/** The sail's opening inside the road, in drawing coordinates: aft, fore, yard and foot. */
+export const LONGSHIP_SAIL = { aft: 300, fore: 520, yard: 140, foot: 270 } as const;
+
 export const CIRCUITS: readonly CircuitDef[] = [
   {
     id: 'pankow',
@@ -119,6 +157,15 @@ export const CIRCUITS: readonly CircuitDef[] = [
     blurb: 'The front of the Duomo di Milano, with a hairpin at the top of every spire.',
     // The grid sits in the middle of the long straight along the base.
     build: () => shapedTrack(0xd0040, DUOMO, DUOMO_RADII, 12, 0.5),
+  },
+  {
+    id: 'malmo',
+    number: 5,
+    name: 'Vikingaringen',
+    short: 'Malmö',
+    blurb: 'A Viking longship, under the Øresund Bridge and past the Turning Torso.',
+    // The grid sits at the stern end of the keel, so the lap ends on the bridge.
+    build: () => shapedTrack(0x3a1f0, LONGSHIP, LONGSHIP_RADII, LONGSHIP_DRAWING.length - 1, 0.93),
   },
 ];
 

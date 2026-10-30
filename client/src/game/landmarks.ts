@@ -9,9 +9,11 @@ import { TRACK_HALF_WIDTH, type Track } from '../../../shared/track.ts';
 import { COLORS } from './palette.ts';
 import { glowTexture } from './textures.ts';
 import { galleriaSite, placeGalleria, placeSkyline } from './milan.ts';
+import { buildMalmo } from './malmo.ts';
 
 /** The landmarks for a circuit, placed in world space, or null if it has none. */
 export function buildLandmark(circuitId: string, track: Track): THREE.Object3D | null {
+  if (circuitId === 'malmo') return buildMalmo(track);
   if (circuitId !== 'duomo') return null;
   const milan = new THREE.Group();
   milan.name = 'milan';

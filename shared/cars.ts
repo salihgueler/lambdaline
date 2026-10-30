@@ -3,7 +3,7 @@
  * stores the one a run was driven in, so its ghost can show it). Paint only:
  * every car drives the same physics.
  */
-export const CAR_IDS = ['lambdaline', 'kiro', 'aws', 'italia', 'codemotion'] as const;
+export const CAR_IDS = ['lambdaline', 'kiro', 'aws', 'italia', 'codemotion', 'sverige'] as const;
 
 export type CarId = (typeof CAR_IDS)[number];
 

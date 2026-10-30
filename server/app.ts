@@ -33,7 +33,7 @@ export interface AppOptions {
   liveIntervalMs?: number;
   /** When set, driver tags must be builder.aws.com aliases. */
   builderIds?: BuilderIdChecker;
-  /** IANA time zone whose midnight starts a new daily board. Default Europe/Rome. */
+  /** IANA time zone whose midnight starts a new daily board. Default Europe/Stockholm. */
   dailyTimeZone?: string;
 }
 

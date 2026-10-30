@@ -55,7 +55,7 @@ export interface SubmitResult {
 
 export type BuilderIdStatus = 'valid' | 'invalid' | 'unknown';
 
-/** Which board: every run ever, or only today's (midnight to midnight, Milan time). */
+/** Which board: every run ever, or only today's (midnight to midnight, Malmö time). */
 export type Period = 'all' | 'today';
 
 export interface WhoAmI {

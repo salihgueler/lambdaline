@@ -747,7 +747,7 @@ export function App() {
               </ol>
               {period === 'today' && board.length > 0 && board.every((e) => e.playerId === 'pacer') && <div className="board-empty">No runs yet today. Beat the Pacer to lead it.</div>}
               <div className="board-foot">
-                {period === 'today' && 'Today’s board starts fresh at midnight, Milan time. '}
+                {period === 'today' && 'Today’s board starts fresh at midnight, Malmö time. '}
                 Times come from the server's replay of each run's inputs. <PickIcon /> races a ghost, <FollowIcon /> follows it behind this menu. Pick as many as you like.
               </div>
             </div>

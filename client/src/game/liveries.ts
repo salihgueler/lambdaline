@@ -103,6 +103,22 @@ export const LIVERIES: readonly Livery[] = [
     decal: 'milano',
     mark: 0xffffff,
   },
+  {
+    // The Swedish flag: blue with the yellow cross, which from behind reads
+    // as the cross's upright down the middle of the wing. Flag colors are the
+    // ones Wikipedia gives for the Swedish flag (#005583 and #FFC200, from the NCS values).
+    id: 'sverige',
+    name: 'Sverige',
+    hull: 0x005583,
+    metalness: 0.55,
+    pods: [0xffc200, 0xffc200],
+    lights: [0xffe066, 0xffe066],
+    glow: 0x005583,
+    wing: [0x005583, 0xffc200, 0x005583],
+    trim: 0xffc200,
+    decal: 'none',
+    mark: 0xffc200,
+  },
 ];
 
 export const DEFAULT_LIVERY: CarId = 'lambdaline';
