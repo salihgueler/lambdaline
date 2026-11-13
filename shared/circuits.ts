@@ -23,11 +23,17 @@ export interface CircuitDef {
  * the right way round on the map.
  */
 function fromScreen(points: Array<[number, number]>, scale: number): Pt[] {
+  const at = screenFrame(points, scale);
+  return points.map(([x, y]) => at(x, y));
+}
+
+/** The same mapping for any point of the drawing, so scenery can be placed by it. */
+function screenFrame(points: Array<[number, number]>, scale: number): (x: number, y: number) => Pt {
   const xs = points.map((p) => p[0]);
   const ys = points.map((p) => p[1]);
   const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
   const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
-  return points.map(([x, y]) => ({ x: -(x - cx) * scale, z: -(y - cy) * scale }));
+  return (x, y) => ({ x: -(x - cx) * scale, z: -(y - cy) * scale });
 }
 
 // The AWS Lambda λ: a hooked top-left serif, the long stroke down to the
@@ -63,6 +69,60 @@ const BUCKET = fromScreen(
 );
 const BUCKET_RADII = [48, 400, 48, 64, 400, 64];
 
+// The front of the Duomo di Milano: the outer spires, the gable shoulders and
+// the tall middle spire for the Madonnina. Each spire tip is a hairpin.
+const DUOMO = fromScreen(
+  [
+    [0, 300], // base, left
+    [0, 130], // left wall top
+    [65, -70], // left spire tip
+    [130, 130], // left spire foot
+    [200, 165], // left roof, low point
+    [255, 60], // left gable shoulder
+    [310, -90], // middle spire tip, the Madonnina
+    [365, 60], // right gable shoulder
+    [420, 165], // right roof, low point
+    [490, 130], // right spire foot
+    [555, -70], // right spire tip
+    [620, 130], // right wall top
+    [620, 300], // base, right
+  ],
+  0.66,
+);
+const DUOMO_RADII = [40, 22, 20, 22, 24, 26, 20, 26, 24, 22, 20, 22, 40];
+
+// A Viking longship from the side, stern on the left and prow on the right:
+// the long keel along the bottom, the stern post curling in at the top, the
+// square sail standing on the deck and the dragon's head with its snout
+// pointing forward. The tip of the stern curl and the snout are hairpins.
+const LONGSHIP_DRAWING: Array<[number, number]> = [
+  [150, 380], // keel, stern end
+  [30, 190], // stern post, outside
+  [70, 100], // top of the stern curl
+  [160, 125], // tip of the curl, turning back in
+  [130, 200], // stern post, inside
+  [230, 280], // deck, aft
+  [300, 270], // foot of the sail, aft
+  [290, 140], // yard, aft end
+  [530, 140], // yard, fore end
+  [520, 270], // foot of the sail, fore
+  [590, 280], // deck, fore
+  [640, 250], // back of the neck
+  [625, 130], // back of the head
+  [700, 70], // crest
+  [830, 125], // snout
+  [720, 180], // under the jaw
+  [735, 260], // front of the neck
+  [720, 380], // keel, prow end
+];
+const LONGSHIP_SCALE = 0.7;
+const LONGSHIP = fromScreen(LONGSHIP_DRAWING, LONGSHIP_SCALE);
+const LONGSHIP_RADII = [45, 30, 26, 22, 30, 40, 22, 24, 24, 22, 40, 30, 30, 30, 22, 26, 30, 45];
+/** Points of the longship drawing in world space, for the scenery that stands on it. */
+export const longshipPoint = screenFrame(LONGSHIP_DRAWING, LONGSHIP_SCALE);
+/** The sail's opening inside the road, in drawing coordinates: aft, fore, yard and foot. */
+export const LONGSHIP_SAIL = { aft: 300, fore: 520, yard: 140, foot: 270 } as const;
+
 export const CIRCUITS: readonly CircuitDef[] = [
   {
     id: 'pankow',
@@ -89,9 +149,34 @@ export const CIRCUITS: readonly CircuitDef[] = [
     blurb: 'The Amazon S3 bucket. Long straights, flat out.',
     build: () => shapedTrack(0x53b0c4e7, BUCKET, BUCKET_RADII, 5, 0.4),
   },
+  {
+    id: 'duomo',
+    number: 4,
+    name: 'Gran Premio del Duomo',
+    short: 'Duomo',
+    blurb: 'The front of the Duomo di Milano, with a hairpin at the top of every spire.',
+    // The grid sits in the middle of the long straight along the base.
+    build: () => shapedTrack(0xd0040, DUOMO, DUOMO_RADII, 12, 0.5),
+  },
+  {
+    id: 'malmo',
+    number: 5,
+    name: 'Vikingaringen',
+    short: 'Malmö',
+    blurb: 'A Viking longship, under the Øresund Bridge and past the Turning Torso.',
+    // The grid sits at the stern end of the keel, so the lap ends on the bridge.
+    build: () => shapedTrack(0x3a1f0, LONGSHIP, LONGSHIP_RADII, LONGSHIP_DRAWING.length - 1, 0.93),
+  },
 ];
 
 export const DEFAULT_CIRCUIT = CIRCUITS[0].id;
+
+/**
+ * At an event the game can be held on one circuit: the title screen opens on
+ * it and its other tabs are disabled. Null lets players switch freely.
+ * Set it to a circuit id (e.g. 'malmo' for Øredev 2026) only for an event build.
+ */
+export const LOCKED_CIRCUIT: string | null = null;
 
 export function circuitById(id: string): CircuitDef | undefined {
   return CIRCUITS.find((c) => c.id === id);

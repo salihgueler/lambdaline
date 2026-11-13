@@ -82,6 +82,24 @@ test('menu buttons fire once per press', () => {
   });
 });
 
+test('menu up and down come from the stick or d-pad, never from the throttle buttons', () => {
+  const c = new Controls();
+  const std = (o: { axes?: number[]; buttons?: number[] }) => pad({ ...o, mapping: 'standard', id: 'Xbox Wireless Controller (STANDARD GAMEPAD)' });
+  withPads([std({ buttons: [13] })], () => assert.equal(c.menu().down, true));
+  withPads([std({ buttons: [12] })], () => assert.equal(c.menu().up, true));
+  // A is confirm and throttle. It must not also move the car picker.
+  withPads([std({ buttons: [0] })], () => {
+    const a = c.menu();
+    assert.equal(a.confirm, true);
+    assert.equal(a.up, false);
+  });
+  withPads([pad({})], () => c.menu());
+  // Arcade stick: pushing up is throttle in a race and "previous" in the menu.
+  withPads([pad({ axes: [0, -1, 0, 0] })], () => assert.equal(c.menu().up, true));
+  withPads([pad({ axes: [0, 0, 0, 0, 0, 0, 0, 0, 0, HAT_CENTRE] })], () => c.menu());
+  withPads([pad({ axes: [0, 0, 0, 0, 0, 0, 0, 0, 0, hat(4)] })], () => assert.equal(c.menu().down, true));
+});
+
 test('keyboard and controller combine, and opposite steering cancels', () => {
   const c = new Controls();
   c.touch = INPUT_LEFT;

@@ -13,9 +13,15 @@ import { Sound } from './audio.ts';
 import { buildCar, type Car } from './car.ts';
 import { Sparks, Trail, buildPost, type Post } from './effects.ts';
 import { Controls, describePad, firstPad } from './input.ts';
+import type { Livery } from './liveries.ts';
+import { buildLandmark, duomoSite } from './landmarks.ts';
+import { liveryById } from './liveries.ts';
+import { galleriaSite } from './milan.ts';
+import { isCarId } from '../../../shared/cars.ts';
 import { COLORS, cssHex, ghostColors } from './palette.ts';
 import { nameTag } from './textures.ts';
-import { buildSky, buildTrack, surfaceAt, type World } from './world.ts';
+import { AURORA_DISTANCE, buildSky, buildTrack, surfaceAt, type Sky, type World } from './world.ts';
+import { torsoSite } from './malmo.ts';
 
 export type Mode = 'loading' | 'attract' | 'countdown' | 'race' | 'finished' | 'paused';
 
@@ -27,6 +33,19 @@ export interface GhostData {
   rank: number;
   inputs: Uint8Array;
   self?: boolean;
+  /** The car the run was driven in, when the server knows it. */
+  car?: string;
+}
+
+/** The last sector you crossed: its time, and how far ahead (-) or behind (+) the lead ghost you were there. */
+export interface SectorSplit {
+  /** 1-based count of sectors crossed this race, so React can tell two splits apart. */
+  n: number;
+  /** Sector of the lap, 1 to 3. */
+  sector: number;
+  lap: number;
+  time: number;
+  delta: number | null;
 }
 
 export interface HudState {
@@ -51,6 +70,8 @@ export interface HudState {
   followId: string | null;
   /** First connected controller and the driving bits it is sending right now. */
   pad: { name: string; standard: boolean; bits: number } | null;
+  /** Shown under the delta for a few seconds after each sector line. */
+  split: SectorSplit | null;
 }
 
 export interface FinishResult {
@@ -86,13 +107,17 @@ const DRIFT_TIERS = [36, 78, 126];
 const CROWD_RADIUS = 7;
 /** Name tags shown at once, nearest the camera first. */
 const MAX_TAGS = 4;
+/** Sectors per lap for the split times. */
+export const SECTORS = 3;
+/** How long a split stays on screen, in seconds. */
+const SPLIT_SHOW = 3;
 
 export class Engine {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(64, 1, 0.1, 9000);
   private readonly post: Post;
-  private readonly sky: { update(t: number): void };
+  private readonly sky: Sky;
   private readonly sparks = new Sparks();
   private readonly controls = new Controls();
   readonly sound: Sound;
@@ -123,12 +148,21 @@ export class Engine {
   private lastLap = 0;
   private lastBoost = 0;
   private lastPad = 999;
+  private lastSector = 0;
+  private lastSectorTick = 0;
+  private split: SectorSplit | null = null;
+  private splitAt = -Infinity;
+  /** Track samples the Galleria covers, on the Duomo circuit only. */
+  private galleria: Set<number> | null = null;
+  private inGalleria = false;
+  private readonly calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   autopilot = false;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly cb: EngineCallbacks,
     muted: boolean,
+    livery: Livery,
   ) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
@@ -154,9 +188,9 @@ export class Engine {
     this.sky = buildSky(this.scene, FOG);
     this.scene.add(this.sparks.points);
 
-    this.player = buildCar('player');
+    this.player = buildCar('player', COLORS.signal, livery);
     this.scene.add(this.player.root);
-    this.playerTrails = this.player.thrusters.map(() => new Trail(30, 0.11, COLORS.signal, 0.7));
+    this.playerTrails = trailsFor(this.player, livery);
     for (const t of this.playerTrails) this.scene.add(t.mesh);
 
     this.post = buildPost(this.renderer, this.scene, this.camera);
@@ -196,14 +230,16 @@ export class Engine {
   /** Controller buttons for the menus, sent as the same keys the keyboard uses. */
   private padMenu(now: number): void {
     const a = this.controls.menu();
-    if (!a.confirm && !a.back && !a.pause && !a.left && !a.right) return;
+    if (!a.confirm && !a.back && !a.pause && !a.left && !a.right && !a.up && !a.down) return;
     // A fire button still held from the finish line should not restart the race straight away.
     if (now - this.modeSince < 700) return;
-    const key = (code: string) => window.dispatchEvent(new KeyboardEvent('keydown', { code }));
+    const key = (code: string, shiftKey = false) => window.dispatchEvent(new KeyboardEvent('keydown', { code, shiftKey }));
     if (this.mode === 'attract') {
       if (a.confirm || a.pause) key('Enter');
       else if (a.left) key('BracketLeft');
       else if (a.right) key('BracketRight');
+      else if (a.down) key('KeyC');
+      else if (a.up) key('KeyC', true);
     } else if (this.mode === 'race' || this.mode === 'countdown') {
       if (a.pause) key('Escape');
     } else if (this.mode === 'paused') {
@@ -244,8 +280,27 @@ export class Engine {
     this.setMode(this.pausedFrom);
   }
 
+  /** Repaint your car. Paint only, so it changes nothing about how the car drives. */
+  setLivery(livery: Livery): void {
+    const visible = this.player.root.visible;
+    this.scene.remove(this.player.root);
+    disposeMaterials(this.player.root);
+    for (const t of this.playerTrails) {
+      this.scene.remove(t.mesh);
+      disposeTrail(t);
+    }
+    this.player = buildCar('player', COLORS.signal, livery);
+    this.player.root.visible = visible;
+    this.scene.add(this.player.root);
+    this.playerTrails = trailsFor(this.player, livery);
+    for (const t of this.playerTrails) {
+      t.mesh.visible = visible;
+      this.scene.add(t.mesh);
+    }
+  }
+
   /** Swap in a circuit. Ghosts belong to the old track, so they are dropped. */
-  setCircuit(track: Track, label: string): Track {
+  setCircuit(track: Track, label: string, circuitId: string): Track {
     if (this.world) {
       this.scene.remove(this.world.group);
       this.world.dispose();
@@ -253,7 +308,33 @@ export class Engine {
     this.setGhosts([]);
     this.track = track;
     this.world = buildTrack(track, label, FOG, FOG_DENSITY);
+    // Scenery only. It goes in the world group so it is freed with the circuit.
+    const landmark = buildLandmark(circuitId, track);
+    if (landmark) this.world.group.add(landmark);
     this.scene.add(this.world.group);
+    // Milan gets its moon behind the Madonnina, on the line from the Galleria's
+    // east arch through the spire; every other circuit keeps the planet.
+    if (circuitId === 'duomo') {
+      const { arm } = galleriaSite(track);
+      const exit = arm[arm.length - 1];
+      const from = new THREE.Vector3(track.x[exit], track.y[exit], track.z[exit]);
+      const { spire } = duomoSite(track);
+      const dir = new THREE.Vector3(spire.x - from.x, 0, spire.z - from.z).normalize();
+      this.sky.setMoon(from.addScaledVector(dir, 3000).setY(260));
+      this.galleria = new Set(arm);
+    } else {
+      this.sky.setMoon(null);
+      this.galleria = null;
+    }
+    // Malmö gets northern lights behind the Turning Torso, seen ahead and to
+    // the left all the way down the bridge.
+    if (circuitId === 'malmo') {
+      const t = torsoSite(track);
+      const dir = new THREE.Vector3(t.x, 0, t.z).normalize();
+      this.sky.setAurora(dir.multiplyScalar(AURORA_DISTANCE));
+    } else {
+      this.sky.setAurora(null);
+    }
     this.state = initialState(track);
     this.prev = cloneState(this.state);
     return track;
@@ -271,7 +352,7 @@ export class Engine {
     const colors = ghostColors(list);
     list.forEach((data, i) => {
       const color = colors[i];
-      const car = buildCar('ghost', color);
+      const car = buildCar('ghost', color, isCarId(data.car) ? liveryById(data.car) : null);
       const tag = nameTag(data.self ? `YOU · ${data.name}` : `#${data.rank} ${data.name}`, fmt(data.ticks), cssHex(color));
       const trail = new Trail(26, 0.09, color, 0.5);
       this.scene.add(car.root, tag, trail.mesh);
@@ -293,6 +374,7 @@ export class Engine {
   startAttract(): void {
     if (!this.track) return;
     this.attractTick = 0;
+    this.sound.tunnel(false);
     this.resetGhosts();
     this.player.root.visible = false;
     for (const t of this.playerTrails) t.mesh.visible = false;
@@ -311,6 +393,12 @@ export class Engine {
     this.lastLap = 0;
     this.lastBoost = 0;
     this.lastPad = 999;
+    this.lastSector = 0;
+    this.lastSectorTick = 0;
+    this.split = null;
+    this.splitAt = -Infinity;
+    this.inGalleria = false;
+    this.sound.tunnel(false);
     this.resetGhosts();
     this.player.root.visible = true;
     for (const t of this.playerTrails) {
@@ -401,6 +489,7 @@ export class Engine {
         if (s.finished) {
           const inputs = Uint8Array.from(this.inputs.slice(0, s.finishTick));
           this.sound.chord([523, 659, 784, 1047]);
+          this.sound.tunnel(false);
           this.setMode('finished');
           this.cb.onFinish({ ticks: s.finishTick, lapTicks: s.lapTicks.slice(), inputs, encoded: encodeInputs(inputs) });
         } else if (this.inputs.length >= MAX_TICKS) {
@@ -434,6 +523,47 @@ export class Engine {
     if (s.padTicks === 1 && this.lastPad > 1) this.shake = Math.max(this.shake, 0.25);
     this.lastPad = s.padTicks;
     if (s.wallTicks === 0) this.shake = Math.max(this.shake, 0.18);
+    this.sectors(s);
+    // The Galleria: a sting and a light shake as you go in, an echo while you are inside.
+    if (this.galleria) {
+      const inside = this.galleria.has(s.idx) && s.progress > 0;
+      if (inside && !this.inGalleria) {
+        this.sound.sting();
+        if (!this.calm) this.shake = Math.max(this.shake, 0.32);
+      }
+      if (inside !== this.inGalleria) this.sound.tunnel(inside);
+      this.inGalleria = inside;
+    }
+  }
+
+  /** Split time at each sector line, against the fastest ghost at the same point. */
+  private sectors(s: CarState): void {
+    const track = this.track as Track;
+    const len = track.length / SECTORS;
+    const crossed = Math.floor(Math.max(0, s.progress) / len);
+    if (crossed <= this.lastSector) return;
+    this.lastSector = crossed;
+    const ref = this.ghosts[0];
+    let delta: number | null = null;
+    if (ref) {
+      const tg = tickAtProgress(ref.progress, crossed * len);
+      if (tg >= 0) delta = (s.tick - tg) / TICK_RATE;
+    }
+    this.split = {
+      n: crossed,
+      sector: ((crossed - 1) % SECTORS) + 1,
+      lap: Math.floor((crossed - 1) / SECTORS) + 1,
+      time: (s.tick - this.lastSectorTick) / TICK_RATE,
+      delta,
+    };
+    this.lastSectorTick = s.tick;
+    this.splitAt = this.time;
+  }
+
+  /** The current frame as a PNG data URL, for the finish card. */
+  snapshot(): string {
+    this.post.composer.render(0);
+    return this.canvas.toDataURL('image/png');
   }
 
   private render(track: Track, alpha: number, dt: number): void {
@@ -630,6 +760,7 @@ export class Engine {
         const p = firstPad();
         return p ? { ...describePad(p), bits: this.controls.padBits(p) } : null;
       })(),
+      split: racing && this.time - this.splitAt < SPLIT_SHOW ? this.split : null,
     });
   }
 }
@@ -695,13 +826,26 @@ function tickAtProgress(curve: Float32Array, progress: number): number {
  * trail buffer belong to this ghost only.
  */
 function disposeGhost(g: GhostRunner): void {
-  g.car.root.traverse((o) => {
+  disposeMaterials(g.car.root);
+  g.tag.material.map?.dispose();
+  g.tag.material.dispose();
+  disposeTrail(g.trail);
+}
+
+function disposeMaterials(root: THREE.Object3D): void {
+  root.traverse((o) => {
     const m = (o as THREE.Mesh).material;
     if (Array.isArray(m)) m.forEach((x) => x.dispose());
     else m?.dispose();
   });
-  g.tag.material.map?.dispose();
-  g.tag.material.dispose();
-  g.trail.mesh.geometry.dispose();
-  (g.trail.mesh.material as THREE.Material).dispose();
+}
+
+function disposeTrail(t: Trail): void {
+  t.mesh.geometry.dispose();
+  (t.mesh.material as THREE.Material).dispose();
+}
+
+/** One trail per thruster, in that side's light color. */
+function trailsFor(car: Car, livery: Livery): Trail[] {
+  return car.thrusters.map((_, i) => new Trail(30, 0.11, livery.lights[i % 2], 0.7));
 }

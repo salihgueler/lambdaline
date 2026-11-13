@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { decodeInputs } from '../../shared/codec.ts';
 import { INPUT_DOWN, INPUT_DRIFT, INPUT_LEFT, INPUT_RIGHT, INPUT_UP, formatTicks } from '../../shared/sim.ts';
-import { CIRCUITS, DEFAULT_CIRCUIT, circuitById } from '../../shared/circuits.ts';
+import { CIRCUITS, DEFAULT_CIRCUIT, LOCKED_CIRCUIT, circuitById } from '../../shared/circuits.ts';
 import type { Track } from '../../shared/track.ts';
-import { NAME_RE, entryId, nameKey } from '../../shared/entry.ts';
-import { api, live, local, type CircuitInfo, type Entry, type LiveRun, type SubmitResult } from './api.ts';
+import { NAME_RE, entryId, nameKey, normalizeBuilderId } from '../../shared/entry.ts';
+import { api, live, local, type BuilderIdStatus, type CircuitInfo, type Entry, type LiveRun, type Period, type SubmitResult } from './api.ts';
 import { Engine, type FinishResult, type GhostData, type HudState, type Mode } from './game/engine.ts';
+import { LIVERIES, cycleLivery, liveryById } from './game/liveries.ts';
 import { Hud } from './ui/Hud.tsx';
-import { Logo, Minimap } from './ui/Brand.tsx';
+import { CarBadge, Logo, Minimap } from './ui/Brand.tsx';
+import { deliverCard, shareCard } from './ui/shareCard.ts';
+
+/** Ghost id of the last driver at a booth. Not a board entry, so it can never clash with one. */
+const LAST_ID = 'last-driver';
 
 
 /** Controller legend: each control lights up while the controller is sending it. */
@@ -80,6 +85,8 @@ export function App() {
   const [hud, setHud] = useState<HudState | null>(null);
   const [circuits, setCircuits] = useState<CircuitInfo[]>([]);
   const [circuitId, setCircuitId] = useState<string>(() => {
+    // A locked event build ignores ?circuit= and the circuit saved from an earlier visit.
+    if (LOCKED_CIRCUIT && circuitById(LOCKED_CIRCUIT)) return LOCKED_CIRCUIT;
     const wanted = new URLSearchParams(location.search).get('circuit') ?? local.circuit() ?? DEFAULT_CIRCUIT;
     return circuitById(wanted) ? wanted : DEFAULT_CIRCUIT;
   });
@@ -88,8 +95,11 @@ export function App() {
   const [board, setBoard] = useState<Entry[]>([]);
   const [flash, setFlash] = useState<Set<string>>(new Set());
   const [liveOk, setLiveOk] = useState(false);
-  const [served, setServed] = useState<{ region: string; rtt: number; age: number; store: string } | null>(null);
+  const [served, setServed] = useState<{ region: string; rtt: number | null; age: number; store: string; version: string } | null>(null);
   const [name, setName] = useState(local.name());
+  // Set from /api/circuits: when true, the tag must be a builder.aws.com alias.
+  const [builderIds, setBuilderIds] = useState(false);
+  const [aliasStatus, setAliasStatus] = useState<BuilderIdStatus | 'checking' | null>(null);
   const [selected, setSelected] = useState<string[] | null>(null);
   // Which selected ghost the title-screen camera follows. Null means the fastest one.
   const [follow, setFollow] = useState<string | null>(null);
@@ -97,6 +107,7 @@ export function App() {
   const [finish, setFinish] = useState<FinishResult | null>(null);
   const [verify, setVerify] = useState<Verify>({ state: 'idle' });
   const [muted, setMuted] = useState(local.muted());
+  const [liveryId, setLiveryId] = useState(() => liveryById(local.car()).id);
   const [error, setError] = useState<string | null>(null);
   const playerId = useMemo(() => local.playerId(), []);
   const toastId = useRef(0);
@@ -104,6 +115,14 @@ export function App() {
   // ?demo lets the autopilot drive (for recordings). Demo runs are only submitted to a local server.
   const demo = useMemo(() => new URLSearchParams(location.search).has('demo'), []);
   const demoSubmits = demo && (location.hostname === '127.0.0.1' || location.hostname === 'localhost');
+  // ?booth: a kiosk at an event. The last driver becomes the next player's ghost.
+  const booth = useMemo(() => new URLSearchParams(location.search).has('booth'), []);
+  const [boothLast, setBoothLast] = useState<{ circuit: string; ghost: GhostData } | null>(null);
+  // Today's board or the all-time one. A booth starts on today's, so each event day is a fresh contest.
+  const [period, setPeriod] = useState<Period>(() => (booth ? 'today' : 'all'));
+  // Read by the submit effect without making it run again when you change car on the finish screen.
+  const liveryRef = useRef(liveryId);
+  liveryRef.current = liveryId;
 
   // Boot: engine, circuit list, region probe.
   useEffect(() => {
@@ -117,6 +136,7 @@ export function App() {
         onFinish: (r) => setFinish(r),
       },
       local.muted(),
+      liveryById(local.car()),
     );
     engine.current = eng;
     eng.autopilot = new URLSearchParams(location.search).has('demo');
@@ -127,14 +147,31 @@ export function App() {
         const list = await api.circuits();
         if (cancelled) return;
         setCircuits(list.circuits);
+        if (list.builderIds) {
+          setBuilderIds(true);
+          // A tag saved before Builder IDs were required may not be one.
+          setName((n) => normalizeBuilderId(n) ?? '');
+        }
       } catch (e) {
         setError(`Could not reach the circuit server. ${(e as Error).message}`);
       }
       try {
+        // The first request can land on a fresh environment and take a second.
+        // That is a cold start, not the player's latency, so it is not shown:
+        // the badge says "warming up" and then shows the median of three more pings.
         const w = await api.whoami();
-        if (!cancelled) setServed({ region: w.region, rtt: w.rttMs, age: w.environmentAgeSeconds, store: w.store });
+        if (cancelled) return;
+        setServed({ region: w.region, rtt: null, age: w.environmentAgeSeconds, store: w.store, version: w.version });
+        const pings: number[] = [];
+        for (let i = 0; i < 3; i++) {
+          const p = await api.whoami();
+          pings.push(p.rttMs);
+        }
+        pings.sort((a, b) => a - b);
+        const last = await api.whoami();
+        if (!cancelled) setServed({ region: last.region, rtt: pings[1], age: last.environmentAgeSeconds, store: last.store, version: last.version });
       } catch {
-        /* the badge just stays empty */
+        /* the badge just stays empty, or keeps saying it is warming up */
       }
     })();
     return () => {
@@ -144,33 +181,50 @@ export function App() {
     };
   }, []);
 
+  // Repaint your car when you pick another livery. The engine starts with the saved one.
+  const paintedWith = useRef(liveryId);
+  useEffect(() => {
+    if (paintedWith.current === liveryId) return;
+    paintedWith.current = liveryId;
+    engine.current?.setLivery(liveryById(liveryId));
+    local.setCar(liveryId);
+  }, [liveryId]);
+
   // Build the chosen circuit and load its board. Runs again when the player picks another one.
   useEffect(() => {
     const eng = engine.current;
     const def = circuitById(circuitId);
     if (!eng || !def || circuits.length === 0) return;
-    let cancelled = false;
     setBoard([]);
     setSelected(null);
     setFollow(null);
-    setTrack(eng.setCircuit(def.build(), def.name));
+    setTrack(eng.setCircuit(def.build(), def.name, def.id));
     local.setCircuit(def.id);
     const url = new URL(location.href);
     url.searchParams.set('circuit', def.id);
     history.replaceState(null, '', url);
+  }, [circuitId, circuits.length]);
+
+  // Load the board you are looking at: today's or all time. Switching boards resets your picks.
+  useEffect(() => {
+    if (!circuit) return;
+    let cancelled = false;
+    setBoard([]);
+    setSelected(null);
+    setFollow(null);
     api
-      .leaderboard(def.id)
+      .leaderboard(circuit.id, period)
       .then((lb) => !cancelled && setBoard(lb.entries))
       .catch((e: Error) => !cancelled && setError(`Could not load the board. ${e.message}`));
     return () => {
       cancelled = true;
     };
-  }, [circuitId, circuits.length]);
+  }, [circuit, period]);
 
   // Live leaderboard over SSE.
   useEffect(() => {
     if (!circuit) return;
-    return live(circuit.id, {
+    return live(circuit.id, period, {
       board: (entries) => {
         setBoard((prev) => {
           const before = new Map(prev.map((e) => [e.id, e.ticks]));
@@ -194,30 +248,58 @@ export function App() {
       hello: () => undefined,
       status: setLiveOk,
     });
-  }, [circuit]);
+  }, [circuit, period]);
+
+  // Ask the server whether the alias exists, once typing pauses.
+  useEffect(() => {
+    if (!builderIds) return;
+    const alias = normalizeBuilderId(name);
+    if (!alias) {
+      setAliasStatus(name ? 'invalid' : null);
+      return;
+    }
+    setAliasStatus('checking');
+    const ctl = new AbortController();
+    const t = setTimeout(() => {
+      api
+        .builderId(alias, ctl.signal)
+        .then(setAliasStatus)
+        .catch(() => !ctl.signal.aborted && setAliasStatus('unknown'));
+    }, 450);
+    return () => {
+      clearTimeout(t);
+      ctl.abort();
+    };
+  }, [builderIds, name]);
 
   // Every driver tag is its own board entry. "Yours" means the entry for the tag
   // in the field right now; entries under your other tags are on the board too.
-  const nameOk = NAME_RE.test(name.trim());
+  // With Builder IDs on, a tag counts once builder.aws.com knows it, or when it
+  // cannot be asked (the server accepts the run then too).
+  const nameOk = builderIds ? aliasStatus === 'valid' || aliasStatus === 'unknown' : NAME_RE.test(name.trim());
   const myEntry = board.find((e) => e.playerId === playerId && nameKey(e.name) === nameKey(name));
   const myId = myEntry?.id ?? entryId(playerId, name);
   const myBest = circuit && nameOk ? local.best(circuit.id, name) : null;
 
   // Default ghost selection: the leader, plus your own best under this tag.
+  // At a booth (?booth) the last driver goes first, so the next person in line races them.
   const selection = useMemo(() => {
     if (selected) return selected;
     const ids: string[] = [];
+    if (booth && boothLast && circuit && boothLast.circuit === circuit.id) ids.push(LAST_ID);
     if (board[0]) ids.push(board[0].id);
-    if ((myEntry || myBest) && !ids.includes(myId)) ids.push(myId);
+    if (!booth && (myEntry || myBest) && !ids.includes(myId)) ids.push(myId);
     if (!ids.includes('pacer') && ids.length < 2) ids.push('pacer');
     return ids;
-  }, [selected, board, myEntry, myId, myBest]);
+  }, [selected, board, myEntry, myId, myBest, booth, boothLast, circuit]);
 
   const loadGhost = useCallback(
     async (id: string, rank: number): Promise<GhostData | null> => {
       if (!circuit) return null;
+      // Booth mode: the last driver, kept in memory even when the run was not a best.
+      if (id === LAST_ID) return boothLast && boothLast.circuit === circuit.id ? { ...boothLast.ghost, rank } : null;
       const entry = board.find((e) => e.id === id);
-      const key = `${circuit.id}|${id}|${entry?.ticks ?? 'x'}|${entry?.name ?? ''}`;
+      const key = `${circuit.id}|${period}|${id}|${entry?.ticks ?? 'x'}|${entry?.name ?? ''}`;
       const hit = ghostCache.current.get(key);
       // Only the entry for the tag in the field is "your best"; your other tags
       // are ordinary ghosts with their own colors.
@@ -227,20 +309,20 @@ export function App() {
           const b = local.best(circuit.id, name);
           if (b && (!entry || b.ticks <= entry.ticks)) {
             const inputs = decodeInputs(b.inputs);
-            if (inputs) return { id, name: entry?.name ?? name.trim(), ticks: b.ticks, rank, inputs, self: true };
+            if (inputs) return { id, name: entry?.name ?? name.trim(), ticks: b.ticks, rank, inputs, self: true, car: liveryRef.current };
           }
         }
-        const g = await api.ghost(circuit.id, id);
+        const g = await api.ghost(circuit.id, id, period);
         const inputs = decodeInputs(g.inputs);
         if (!inputs) return null;
-        const data: GhostData = { id, name: g.name, ticks: g.ticks, rank, inputs, self: id === myId };
+        const data: GhostData = { id, name: g.name, ticks: g.ticks, rank, inputs, self: id === myId, car: g.car };
         ghostCache.current.set(key, data);
         return data;
       } catch {
         return null;
       }
     },
-    [circuit, board, playerId, name, myId],
+    [circuit, board, playerId, name, myId, boothLast, period],
   );
 
   const ghostsFor = useCallback(
@@ -299,6 +381,22 @@ export function App() {
     engine.current?.startAttract();
   }, []);
 
+  // Hand the game to the next person: forget this driver's Builder ID and go
+  // back to the board with the field empty and focused.
+  const nameInput = useRef<HTMLInputElement>(null);
+  const focusName = useRef(false);
+  const newDriver = useCallback(() => {
+    local.setName('');
+    setName('');
+    focusName.current = true;
+    toMenu();
+  }, [toMenu]);
+  useEffect(() => {
+    if (mode !== 'attract' || !focusName.current) return;
+    focusName.current = false;
+    nameInput.current?.focus();
+  }, [mode]);
+
   // Submit a finished run for verification.
   useEffect(() => {
     if (!finish || !circuit) return;
@@ -310,8 +408,9 @@ export function App() {
     setVerify({ state: 'sending' });
     const prevBest = local.best(circuit.id, name);
     if (!demo && (!prevBest || finish.ticks < prevBest.ticks)) local.setBest(circuit.id, name.trim(), finish.ticks, finish.encoded);
+    if (booth) setBoothLast({ circuit: circuit.id, ghost: { id: LAST_ID, name: name.trim(), ticks: finish.ticks, rank: 0, inputs: finish.inputs, car: liveryRef.current } });
     api
-      .submit({ circuit: circuit.id, playerId, name: name.trim(), inputs: finish.encoded, claimedTicks: finish.ticks })
+      .submit({ circuit: circuit.id, playerId, name: name.trim(), inputs: finish.encoded, claimedTicks: finish.ticks, car: liveryRef.current })
       .then((result) => {
         if (cancelled) return;
         setVerify({ state: 'done', result });
@@ -321,7 +420,30 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [finish, circuit, playerId, name, demo, demoSubmits]);
+  }, [finish, circuit, playerId, name, demo, demoSubmits, booth]);
+
+  // The finish photo. The frame is taken when you press the button, so the orbit camera has framed the car.
+  const [shareState, setShareState] = useState<'idle' | 'working' | 'saved' | 'shared' | 'failed'>('idle');
+  useEffect(() => setShareState('idle'), [finish]);
+  const share = useCallback(async () => {
+    const eng = engine.current;
+    if (!eng || !finish || !circuit) return;
+    setShareState('working');
+    try {
+      const result = verify.state === 'done' ? verify.result : null;
+      const blob = await shareCard({
+        frame: eng.snapshot(),
+        time: formatTicks(result?.verified ? result.ticks : finish.ticks),
+        driver: name.trim(),
+        car: liveryById(liveryId).name,
+        circuit: circuit.name,
+        proof: result?.verified ? (result.region === 'local' ? 'Replayed by the local dev server' : `Replayed on AWS Lambda in ${result.region}`) : null,
+      });
+      setShareState(await deliverCard(blob, `lambdaline-${circuit.id}-${formatTicks(finish.ticks).replace(/[:.]/g, '-')}.png`));
+    } catch {
+      setShareState('failed');
+    }
+  }, [finish, circuit, verify, name, liveryId]);
 
   // Keyboard shortcuts for menus.
   useEffect(() => {
@@ -333,15 +455,25 @@ export function App() {
         engine.current?.sound.setMuted(m);
       }
       if (e.code === 'Enter' && mode === 'attract') void race();
-      // [ and ] (or 1-3 outside the name field) switch circuits on the title screen.
+      // [ and ] (or 1-4 outside the name field) switch circuits on the title screen.
+      // C picks the next car and Shift+C the previous one.
       if (mode === 'attract' && !(e.target instanceof HTMLInputElement)) {
-        const i = CIRCUITS.findIndex((c) => c.id === circuitId);
-        if (e.code === 'BracketRight') setCircuitId(CIRCUITS[(i + 1) % CIRCUITS.length].id);
-        if (e.code === 'BracketLeft') setCircuitId(CIRCUITS[(i - 1 + CIRCUITS.length) % CIRCUITS.length].id);
-        const digit = /^Digit([1-9])$/.exec(e.code);
-        if (digit && CIRCUITS[Number(digit[1]) - 1]) setCircuitId(CIRCUITS[Number(digit[1]) - 1].id);
+        if (!LOCKED_CIRCUIT) {
+          const i = CIRCUITS.findIndex((c) => c.id === circuitId);
+          if (e.code === 'BracketRight') setCircuitId(CIRCUITS[(i + 1) % CIRCUITS.length].id);
+          if (e.code === 'BracketLeft') setCircuitId(CIRCUITS[(i - 1 + CIRCUITS.length) % CIRCUITS.length].id);
+          const digit = /^Digit([1-9])$/.exec(e.code);
+          if (digit && CIRCUITS[Number(digit[1]) - 1]) setCircuitId(CIRCUITS[Number(digit[1]) - 1].id);
+        }
+        if (e.code === 'KeyC') setLiveryId(cycleLivery(liveryId, e.shiftKey ? -1 : 1).id);
       }
       if (e.code === 'Escape' && mode === 'finished') toMenu();
+      if (e.code === 'KeyP' && mode === 'finished') void share();
+      if (e.code === 'KeyN' && mode === 'finished') {
+        // Without this the N lands in the Builder ID field newDriver() focuses.
+        e.preventDefault();
+        newDriver();
+      }
       if (e.code === 'KeyR' && mode === 'finished') {
         setFinish(null);
         setVerify({ state: 'idle' });
@@ -349,7 +481,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [muted, mode, race, toMenu, circuitId]);
+  }, [muted, mode, race, toMenu, newDriver, circuitId, liveryId, share]);
 
   // Race again picks up your fresh ghost.
   const raceAgain = useCallback(async () => {
@@ -391,7 +523,10 @@ export function App() {
   }, [follow]);
   const followingId = hud?.followId ?? null;
 
-  const ghostNames = selection.map((id) => (id === myId ? 'your best' : id === 'pacer' ? 'PACER' : (board.find((e) => e.id === id)?.name ?? '?')));
+  const ghostNames = selection.map((id) =>
+    id === myId ? 'your best' : id === 'pacer' ? 'PACER' : id === LAST_ID ? `the last driver (${boothLast?.ghost.name ?? '?'})` : (board.find((e) => e.id === id)?.name ?? '?'),
+  );
+
 
   return (
     <>
@@ -452,6 +587,7 @@ export function App() {
                     role="tab"
                     aria-selected={c.id === circuit.id}
                     className={`pick ${c.id === circuit.id ? 'on' : ''}`}
+                    disabled={LOCKED_CIRCUIT !== null && c.id !== LOCKED_CIRCUIT}
                     onClick={() => setCircuitId(c.id)}
                     title={c.name}
                   >
@@ -464,9 +600,11 @@ export function App() {
                 <span className="circuit-no">
                   CIRCUIT {String(circuit.number).padStart(2, '0')} / {String(circuits.length).padStart(2, '0')}
                 </span>
-                <span className="label">
-                  <kbd>[</kbd> <kbd>]</kbd> switch
-                </span>
+                {!LOCKED_CIRCUIT && (
+                  <span className="label">
+                    <kbd>[</kbd> <kbd>]</kbd> switch
+                  </span>
+                )}
               </div>
               <div className="circuit-name">{circuit.name}</div>
               <div className="circuit-blurb">{circuit.blurb}</div>
@@ -504,12 +642,60 @@ export function App() {
               }}
             >
               <label className="field">
-                <span className="label">Driver tag</span>
-                <input value={name} onChange={(e) => setName(e.target.value.slice(0, 16))} placeholder="YOUR NAME" maxLength={16} autoComplete="nickname" spellCheck={false} />
-                <span className={`hint ${name && !nameOk ? 'err' : ''}`}>
-                  {name && !nameOk ? '2-16 letters, digits, spaces, . _ -' : 'Shown on the board and above your ghost.'}
-                </span>
+                <span className="label">{builderIds ? 'Builder ID' : 'Driver tag'}</span>
+                <input
+                  ref={nameInput}
+                  value={name}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    // Builder IDs are lower-case letters and digits, so type straight into that shape.
+                    setName(builderIds ? v.replace(/^@/, '').toLowerCase().replace(/[^a-z0-9]/g, '') : v);
+                  }}
+                  placeholder={builderIds ? 'YOUR BUILDER ID' : 'YOUR NAME'}
+                  autoComplete={builderIds ? 'username' : 'nickname'}
+                  autoCapitalize="none"
+                  style={builderIds ? { textTransform: 'none' } : undefined}
+                  spellCheck={false}
+                />
+                {builderIds ? (
+                  <span className={`hint ${aliasStatus === 'invalid' ? 'err' : ''}`} aria-live="polite">
+                    {aliasStatus === null && 'Your alias on builder.aws.com, shown on the board.'}
+                    {aliasStatus === 'checking' && 'Checking builder.aws.com...'}
+                    {aliasStatus === 'valid' && `Found @${name} on builder.aws.com.`}
+                    {aliasStatus === 'invalid' && (name.length < 2 ? 'At least 2 letters or digits.' : `No @${name} on builder.aws.com.`)}
+                    {aliasStatus === 'unknown' && 'Could not reach builder.aws.com. You can still race.'}
+                  </span>
+                ) : (
+                  <span className={`hint ${name && !nameOk ? 'err' : ''}`}>
+                    {name && !nameOk ? 'At least 2 letters, digits, spaces, . _ -' : 'Shown on the board and above your ghost.'}
+                  </span>
+                )}
               </label>
+              <div className="car-pick">
+                <div className="car-head">
+                  <span className="label">Car</span>
+                  <span className="car-name">{liveryById(liveryId).name}</span>
+                  <span className="label">
+                    <kbd>C</kbd> switch
+                  </span>
+                </div>
+                <div className="liveries" role="radiogroup" aria-label="Car">
+                  {LIVERIES.map((l) => (
+                    <button
+                      key={l.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={l.id === liveryId}
+                      aria-label={l.name}
+                      title={l.name}
+                      className={`livery ${l.id === liveryId ? 'on' : ''}`}
+                      onClick={() => setLiveryId(l.id)}
+                    >
+                      <CarBadge livery={l} />
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div className="ghostsel">
                 Racing against <b>{ghostNames.length === 0 ? 'nobody' : ghostNames.length <= 3 ? ghostNames.join(', ') : `${ghostNames.slice(0, 2).join(', ')} and ${ghostNames.length - 2} more`}</b>. Pick ghosts on the board.
               </div>
@@ -527,6 +713,13 @@ export function App() {
                   <i />
                   {liveOk ? 'LIVE' : 'OFFLINE'}
                 </span>
+              </div>
+              <div className="periods" role="group" aria-label="Which board">
+                {(['today', 'all'] as const).map((p) => (
+                  <button key={p} type="button" className={`period ${period === p ? 'on' : ''}`} aria-pressed={period === p} onClick={() => setPeriod(p)}>
+                    {p === 'today' ? 'Today' : 'All time'}
+                  </button>
+                ))}
               </div>
               <ol className="rows">
                 {board.map((e, i) => (
@@ -559,7 +752,9 @@ export function App() {
                   </li>
                 ))}
               </ol>
+              {period === 'today' && board.length > 0 && board.every((e) => e.playerId === 'pacer') && <div className="board-empty">No runs yet today. Beat the Pacer to lead it.</div>}
               <div className="board-foot">
+                {period === 'today' && 'Today’s board starts fresh at midnight, Malmö time. '}
                 Times come from the server's replay of each run's inputs. <PickIcon /> races a ghost, <FollowIcon /> follows it behind this menu. Pick as many as you like.
               </div>
             </div>
@@ -603,8 +798,11 @@ export function App() {
               <div className="served panel">
                 <span className="label">Served by</span>
                 <b>{served.region}</b>
-                <span className="num">{served.rtt} ms</span>
+                <span className="num">{served.rtt === null ? 'warming up' : `${served.rtt} ms`}</span>
                 <span className="label">env {formatAge(served.age)}</span>
+                <span className="label" title="Build">
+                  build <span className="num">{served.version.slice(0, 7)}</span>
+                </span>
               </div>
             )}
           </footer>
@@ -643,7 +841,7 @@ export function App() {
         </div>
       )}
 
-      {mode === 'finished' && finish && <FinishCard finish={finish} verify={verify} myBest={myBest} onAgain={raceAgain} onMenu={toMenu} />}
+      {mode === 'finished' && finish && <FinishCard finish={finish} verify={verify} myBest={myBest} onAgain={raceAgain} onMenu={toMenu} onNewDriver={newDriver} onShare={share} shareState={shareState} />}
 
       <div className="ticker" aria-live="polite">
         {toasts.map((t) => (
@@ -736,12 +934,18 @@ function FinishCard({
   myBest,
   onAgain,
   onMenu,
+  onNewDriver,
+  onShare,
+  shareState,
 }: {
   finish: FinishResult;
   verify: Verify;
   myBest: { ticks: number } | null;
   onAgain: () => void;
   onMenu: () => void;
+  onNewDriver: () => void;
+  onShare: () => void;
+  shareState: 'idle' | 'working' | 'saved' | 'shared' | 'failed';
 }) {
   let prev = 0;
   const splits = finish.lapTicks.map((t, i) => {
@@ -790,9 +994,15 @@ function FinishCard({
           )}
         </div>
         <div className="rankline">
-          <span className="label">{result?.verified ? (pb ? 'Board position' : 'Your best stands') : 'Board position'}</span>
+          <span className="label">{result?.verified ? (pb ? 'All time' : 'All time, your best stands') : 'Board position'}</span>
           <span className="r num">{result?.verified ? `P${result.rank}` : verify.state === 'sending' ? '…' : '-'}</span>
         </div>
+        {result?.verified && result.today && (
+          <div className="rankline today">
+            <span className="label">{result.today.personalBest ? 'Today' : 'Today, your best stands'}</span>
+            <span className="r num">P{result.today.rank}</span>
+          </div>
+        )}
         {myBest && !pb && result?.verified && <div className="label" style={{ textAlign: 'right' }}>best {formatTicks(Math.min(myBest.ticks, finish.ticks))}</div>}
         <div className="actions">
           <button className="btn primary" onClick={onAgain} autoFocus>
@@ -801,7 +1011,13 @@ function FinishCard({
           <button className="btn" onClick={onMenu}>
             Board <kbd>ESC</kbd>
           </button>
+          <button className="btn" onClick={onNewDriver}>
+            New driver <kbd>N</kbd>
+          </button>
         </div>
+        <button className="btn share" onClick={onShare} disabled={shareState === 'working'}>
+          {shareState === 'working' ? 'Making the photo…' : shareState === 'saved' ? 'Photo saved' : shareState === 'shared' ? 'Photo shared' : shareState === 'failed' ? 'Could not make the photo' : 'Save finish photo'} <kbd>P</kbd>
+        </button>
       </div>
     </div>
   );

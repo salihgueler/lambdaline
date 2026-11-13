@@ -1,5 +1,34 @@
 import { useMemo } from 'react';
 import type { Track } from '../../../shared/track.ts';
+import type { Livery } from '../game/liveries.ts';
+import { cssHex } from '../game/palette.ts';
+
+/** Your car from above, nose to the right, in a livery's colors. The car's left side is on top. */
+export function CarBadge({ livery }: { livery: Livery }) {
+  const [podL, podR] = livery.pods.map(cssHex);
+  const [lightL, lightR] = livery.lights.map(cssHex);
+  const hull = cssHex(livery.hull);
+  const trim = cssHex(livery.trim);
+  const band = 18 / livery.wing.length;
+  return (
+    <svg viewBox="0 0 48 28" width="48" height="28" aria-hidden="true">
+      {/* The rear wing, in its bands from the car's left (top) to its right. */}
+      {livery.wing.map((c, i) => (
+        <rect key={i} x="1" y={5 + i * band} width="4" height={band} fill={cssHex(c)} />
+      ))}
+      <rect x="1" y="5" width="4" height="18" rx="1" fill="none" stroke={trim} strokeWidth="0.8" />
+      <rect x="5" y="3" width="28" height="6" rx="3" fill={podL} stroke="rgba(255,255,255,0.2)" strokeWidth="0.4" />
+      <rect x="5" y="19" width="28" height="6" rx="3" fill={podR} stroke="rgba(255,255,255,0.2)" strokeWidth="0.4" />
+      <circle cx="5.5" cy="6" r="1.8" fill={trim} />
+      <circle cx="5.5" cy="22" r="1.8" fill={trim} />
+      <line x1="9" y1="3.4" x2="29" y2="3.4" stroke={lightL} strokeWidth="1" />
+      <line x1="9" y1="24.6" x2="29" y2="24.6" stroke={lightR} strokeWidth="1" />
+      <path d="M4 8.5 30 10.5 46 14 30 17.5 4 19.5Z" fill={hull} stroke="rgba(255,255,255,0.3)" strokeWidth="0.6" strokeLinejoin="round" />
+      {livery.decal !== 'none' && <line x1="6" y1="14" x2="18" y2="14" stroke={cssHex(livery.mark)} strokeWidth="2" strokeLinecap="round" />}
+      <ellipse cx="25" cy="14" rx="6" ry="2.6" fill="#0a1a2a" stroke="rgba(125,249,255,0.35)" strokeWidth="0.5" />
+    </svg>
+  );
+}
 
 /** The brand mark: a closed racing line with a ghost chasing the signal. */
 export function Logo({ size = 46 }: { size?: number }) {

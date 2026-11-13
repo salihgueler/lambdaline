@@ -122,12 +122,12 @@ test('live stream says hello and pushes a new run', async () => {
   await reader.cancel();
 });
 
-test('the circuit list has all three circuits with their Pacer times', async () => {
+test('the circuit list has all five circuits with their Pacer times', async () => {
   const { app } = setup();
   const body = (await (await app.request('/api/circuits')).json()) as { circuits: Array<{ id: string; pacerTicks: number; length: number }> };
   assert.deepEqual(
     body.circuits.map((c) => c.id),
-    ['pankow', 'lambda', 'bucket'],
+    ['pankow', 'lambda', 'bucket', 'duomo', 'malmo'],
   );
   for (const c of body.circuits) assert.ok(c.pacerTicks > 0 && c.length > 900, c.id);
 });
@@ -154,4 +154,25 @@ test('a run from an older physics version is refused instead of mis-timed', asyn
   assert.equal(old.status, 409);
   const current = await post(app, { circuit: CIRCUIT, sim: SIM_VERSION, playerId: ID_A, name: 'Salih', inputs: encodeInputs(fast) });
   assert.equal(current.status, 200);
+});
+
+test('a run keeps the car it was driven in, and its ghost hands it back', async () => {
+  const { app } = setup();
+  const r = await post(app, { circuit: CIRCUIT, playerId: ID_A, name: 'Salih', inputs: encodeInputs(fast), car: 'italia' });
+  assert.equal(r.status, 200);
+  const ghost = (await (await app.request(`/api/ghost/${CIRCUIT}/${encodeURIComponent(String(r.json.entry))}`)).json()) as { car?: string };
+  assert.equal(ghost.car, 'italia');
+});
+
+test('the car is optional for older clients, and an unknown car is refused', async () => {
+  const { app } = setup();
+  const none = await post(app, { circuit: CIRCUIT, playerId: ID_A, name: 'Salih', inputs: encodeInputs(fast) });
+  assert.equal(none.status, 200);
+  const ghost = (await (await app.request(`/api/ghost/${CIRCUIT}/${encodeURIComponent(String(none.json.entry))}`)).json()) as { car?: string };
+  assert.equal(ghost.car, undefined);
+  for (const car of ['ferrari', '', 42, { id: 'kiro' }]) {
+    const bad = await post(app, { circuit: CIRCUIT, playerId: ID_B, name: 'Other', inputs: encodeInputs(fast), car });
+    assert.equal(bad.status, 400, `car ${JSON.stringify(car)}`);
+    assert.equal(bad.json.error, 'unknown car');
+  }
 });

@@ -47,6 +47,20 @@ export function Hud({ hud, track }: { hud: HudState; track: Track }) {
             </div>
           </>
         )}
+        {hud.split && (
+          <div key={hud.split.n} className={`split panel ${hud.split.delta === null ? '' : hud.split.delta <= 0 ? 'ahead' : 'behind'}`} aria-live="polite">
+            <span className="label">
+              L{hud.split.lap} S{hud.split.sector}
+            </span>
+            <span className="num">{hud.split.time.toFixed(3)}</span>
+            {hud.split.delta !== null && (
+              <b className="num">
+                {hud.split.delta <= 0 ? '−' : '+'}
+                {Math.abs(hud.split.delta).toFixed(2)}
+              </b>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="hud-tr">

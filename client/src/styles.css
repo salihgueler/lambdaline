@@ -214,7 +214,8 @@ input:focus-visible {
 
 .circuit-pick {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  /* Two by two, so four circuits never leave one alone on its own row. */
+  grid-template-columns: repeat(2, 1fr);
   gap: 6px;
   margin-bottom: 14px;
 }
@@ -247,6 +248,16 @@ input:focus-visible {
 .pick:hover {
   color: var(--text);
   border-color: rgba(125, 249, 255, 0.4);
+}
+
+.pick:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.pick:disabled:hover {
+  color: var(--muted);
+  border-color: rgba(125, 249, 255, 0.16);
 }
 
 .pick.on {
@@ -383,6 +394,79 @@ input:focus-visible {
   line-height: 1.6;
 }
 
+.car-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.car-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.car-name {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.liveries {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+
+.livery {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 0;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
+}
+
+.livery:hover {
+  border-color: var(--line-strong);
+}
+
+/* Selected: a filled frame and a check. Focus only gets a thin outline, so it never looks picked. */
+.livery.on {
+  border: 2px solid var(--signal);
+  background: rgba(255, 106, 43, 0.22);
+  box-shadow: 0 0 14px rgba(255, 106, 43, 0.35);
+}
+
+.livery.on::after {
+  content: '✓';
+  position: absolute;
+  top: -1px;
+  right: 2px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--signal);
+}
+
+.livery:focus-visible {
+  outline: 1px dashed var(--ghost);
+  outline-offset: 2px;
+}
+
+.livery svg {
+  width: 100%;
+  max-width: 48px;
+  height: auto;
+}
+
 .ghostsel b {
   color: var(--ghost);
   font-weight: 500;
@@ -409,6 +493,58 @@ input:focus-visible {
   align-items: center;
   padding: 0 18px 12px;
   border-bottom: 1px solid var(--line);
+}
+
+/* Today / All time. The board you are looking at is filled; focus gets an outline only. */
+.periods {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.period {
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 6px 0;
+  color: var(--muted);
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.period:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
+.period.on {
+  color: var(--text);
+  background: var(--signal-soft);
+  border-color: var(--signal);
+}
+
+.period:focus-visible {
+  outline: 1px dashed var(--ghost);
+  outline-offset: 2px;
+}
+
+.board-empty {
+  padding: 10px 18px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.rankline.today {
+  margin-top: 6px;
+}
+
+.rankline.today .r {
+  font-size: 22px;
+  color: var(--good);
 }
 
 .live {
@@ -736,6 +872,44 @@ kbd {
   text-shadow: 0 0 18px rgba(255, 93, 115, 0.5);
 }
 
+/* Sector split: slides in under the delta and fades after a few seconds. */
+.split {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-top: 10px;
+  padding: 5px 14px;
+  font-size: 15px;
+  animation: split-in 3s ease-out forwards;
+}
+
+.split b {
+  font-weight: 700;
+}
+
+.split.ahead b {
+  color: var(--good);
+}
+
+.split.behind b {
+  color: var(--bad);
+}
+
+@keyframes split-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  8%,
+  80% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
 .hud-tr {
   position: absolute;
   top: 22px;
@@ -864,19 +1038,23 @@ kbd {
   position: fixed;
   inset: 0;
   display: grid;
-  place-items: center;
+  /* In the upper third, clear of the car and the gate's light pillars. */
+  place-items: start center;
+  padding-top: 14vh;
   pointer-events: none;
 }
 
 .countdown span {
-  font-size: 200px;
+  font-size: 180px;
   font-weight: 700;
-  color: var(--text);
-  -webkit-text-stroke: 3px rgba(5, 7, 13, 0.85);
+  line-height: 1;
+  color: #ffffff;
+  -webkit-text-stroke: 8px rgba(5, 7, 13, 0.95);
   paint-order: stroke fill;
   text-shadow:
-    0 0 40px rgba(125, 249, 255, 0.7),
-    0 6px 30px rgba(5, 7, 13, 0.9);
+    0 0 6px rgba(5, 7, 13, 1),
+    0 0 40px rgba(125, 249, 255, 0.75),
+    0 8px 36px rgba(5, 7, 13, 0.95);
   animation: pop 1s ease-out;
 }
 
@@ -1062,6 +1240,11 @@ kbd {
   margin-top: 20px;
 }
 
+.btn.share {
+  width: 100%;
+  margin-top: 10px;
+}
+
 .btn {
   flex: 1;
   padding: 13px 14px;
@@ -1204,19 +1387,30 @@ kbd {
 }
 
 @media (max-width: 1100px) {
+  /* One column that scrolls: brand, circuit and entry form, then the board.
+     Grid rows here let the panels shrink below their content and pile up on
+     each other, so this is a plain flex column whose children keep their size. */
   .title {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto auto auto auto;
-    overflow: auto;
-    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
+    background: rgba(5, 7, 13, 0.72);
   }
   .brand,
   .left,
   .right,
-  .bottom,
-  .replaying {
-    grid-column: 1;
-    grid-row: auto;
+  .bottom {
+    flex: none;
+    min-height: auto;
+  }
+  .left {
+    gap: 14px;
+  }
+  .right .rows {
+    max-height: none;
   }
   .replaying {
     display: none;
@@ -1231,6 +1425,23 @@ kbd {
   .minimap {
     width: 130px;
     height: 130px;
+  }
+}
+
+/* Touch screens and narrow windows have no keyboard to explain. */
+@media (max-width: 700px), (pointer: coarse) {
+  .bottom .keys {
+    display: none;
+  }
+}
+
+@media (max-width: 700px) {
+  .wordmark {
+    font-size: 32px;
+  }
+  .served {
+    flex-wrap: wrap;
+    white-space: normal;
   }
 }
 

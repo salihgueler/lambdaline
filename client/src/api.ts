@@ -31,6 +31,8 @@ export interface Ghost {
   lapTicks: number[];
   inputs: string;
   region: string;
+  /** The car the run was driven in, when the client sent one. */
+  car?: string;
 }
 
 export interface SubmitResult {
@@ -41,6 +43,8 @@ export interface SubmitResult {
   personalBest?: boolean;
   entry?: string;
   rank?: number;
+  /** The same run on today's board. */
+  today?: { day: string; rank: number; personalBest: boolean };
   replayMs: number;
   replayedTicks: number;
   region: string;
@@ -48,6 +52,11 @@ export interface SubmitResult {
   topSpeed?: number;
   desync?: boolean;
 }
+
+export type BuilderIdStatus = 'valid' | 'invalid' | 'unknown';
+
+/** Which board: every run ever, or only today's (midnight to midnight, Malmö time). */
+export type Period = 'all' | 'today';
 
 export interface WhoAmI {
   region: string;
@@ -65,15 +74,27 @@ async function getJson<T>(url: string): Promise<T> {
 }
 
 export const api = {
-  circuits: () => getJson<{ circuits: CircuitInfo[]; region: string }>('/api/circuits'),
-  leaderboard: (circuit: string) => getJson<{ entries: Entry[]; region: string }>(`/api/leaderboard?circuit=${encodeURIComponent(circuit)}`),
-  ghost: (circuit: string, entry: string) => getJson<Ghost>(`/api/ghost/${encodeURIComponent(circuit)}/${encodeURIComponent(entry)}`),
+  circuits: () => getJson<{ circuits: CircuitInfo[]; region: string; builderIds?: boolean }>('/api/circuits'),
+  async builderId(alias: string, signal?: AbortSignal): Promise<BuilderIdStatus> {
+    const res = await fetch('/api/builder-id', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ alias }),
+      signal,
+    });
+    if (!res.ok) return 'unknown';
+    return ((await res.json()) as { status: BuilderIdStatus }).status;
+  },
+  leaderboard: (circuit: string, period: Period = 'all') =>
+    getJson<{ entries: Entry[]; region: string; day: string; timeZone: string }>(`/api/leaderboard?circuit=${encodeURIComponent(circuit)}&period=${period}`),
+  ghost: (circuit: string, entry: string, period: Period = 'all') =>
+    getJson<Ghost>(`/api/ghost/${encodeURIComponent(circuit)}/${encodeURIComponent(entry)}?period=${period}`),
   async whoami(): Promise<WhoAmI & { rttMs: number }> {
     const t0 = performance.now();
     const w = await getJson<WhoAmI>('/api/whoami');
     return { ...w, rttMs: Math.round(performance.now() - t0) };
   },
-  async submit(body: { circuit: string; playerId: string; name: string; inputs: string; claimedTicks: number }): Promise<SubmitResult> {
+  async submit(body: { circuit: string; playerId: string; name: string; inputs: string; claimedTicks: number; car?: string }): Promise<SubmitResult> {
     const res = await fetch('/api/runs', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -97,9 +118,10 @@ export interface LiveRun {
 /** Subscribe to the live leaderboard. EventSource reconnects by itself. */
 export function live(
   circuit: string,
+  period: Period,
   on: { board(entries: Entry[]): void; run(r: LiveRun): void; hello(region: string, connections: number): void; status(ok: boolean): void },
 ): () => void {
-  const es = new EventSource(`/api/live?circuit=${encodeURIComponent(circuit)}`);
+  const es = new EventSource(`/api/live?circuit=${encodeURIComponent(circuit)}&period=${period}`);
   es.addEventListener('hello', (e) => {
     const d = JSON.parse((e as MessageEvent).data) as { region: string; connections: number };
     on.hello(d.region, d.connections);
@@ -115,6 +137,7 @@ const ID_KEY = 'lambdaline.player';
 const NAME_KEY = 'lambdaline.name';
 const MUTE_KEY = 'lambdaline.muted';
 const CIRCUIT_KEY = 'lambdaline.circuit';
+const CAR_KEY = 'lambdaline.car';
 // Keys from before the rename, read once so a returning player keeps their id and tag.
 const OLD_PREFIX = 'ghostline.';
 
@@ -152,6 +175,13 @@ export const local = {
   },
   setCircuit(id: string): void {
     localStorage.setItem(CIRCUIT_KEY, id);
+  },
+  /** The car you picked. It is sent with each run so your ghost shows it. */
+  car(): string | null {
+    return localStorage.getItem(CAR_KEY);
+  },
+  setCar(id: string): void {
+    localStorage.setItem(CAR_KEY, id);
   },
   // Your best is kept per physics version (an older run would not replay the
   // same way) and per driver tag, because each tag is its own board entry.
