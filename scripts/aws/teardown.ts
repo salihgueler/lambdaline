@@ -17,14 +17,25 @@ import {
   DeleteWebFunctionCommand,
   DeleteWebFunctionEndpointCommand,
   LambdaWebClient,
+  ListWebFunctionEndpointsCommand,
   waitUntilWebFunctionDeleted,
   waitUntilWebFunctionEndpointDeleted,
 } from '@aws-sdk/client-lambda-web';
 import { DeleteBucketCommand, DeleteObjectsCommand, ListObjectVersionsCommand, S3Client, type ObjectIdentifier } from '@aws-sdk/client-s3';
-import { isNotFound, loadConfig, orNull, poll } from './config.ts';
+import { isNotFound, loadConfig, orNull, poll, protectedReason } from './config.ts';
 
 const cfg = await loadConfig();
 const { name: functionName, homeRegion, table, bucket, role } = cfg;
+const lambdaWeb = new LambdaWebClient({ region: homeRegion });
+
+// Never touch the live game, even if the environment points here by mistake.
+const endpoints = await orNull(() => lambdaWeb.send(new ListWebFunctionEndpointsCommand({ functionName })));
+const domains = (endpoints?.endpoints ?? []).map((e) => e.domainName ?? '');
+const refusal = protectedReason(cfg, domains);
+if (refusal !== null) {
+  console.error(`refusing to tear down: ${refusal}. Set FUNCTION_NAME to the copy you want removed.`);
+  process.exit(1);
+}
 
 console.log(`This deletes web function ${functionName}, table ${table} (all replicas, all runs), bucket ${bucket} and role ${role} in account ${cfg.account}.`);
 const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -43,7 +54,6 @@ async function gone(what: string, del: () => Promise<unknown>): Promise<boolean>
 }
 
 // Web function: endpoints first, then the function and its revisions.
-const lambdaWeb = new LambdaWebClient({ region: homeRegion });
 for (const endpointName of ['global', 'dev']) {
   if (await gone(`endpoint ${endpointName}`, () => lambdaWeb.send(new DeleteWebFunctionEndpointCommand({ functionName, endpointName })))) {
     await waitUntilWebFunctionEndpointDeleted({ client: lambdaWeb, maxWaitTime: 600 }, { functionName, endpointName });

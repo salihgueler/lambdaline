@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LambdaLine · race control</title>
+<style>
+  /* The game's own tokens, from client/src/styles.css. */
+  @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; src: url(/fonts/ibm-plex-mono-latin-400-normal.woff2) format('woff2'); }
+  @font-face { font-family: 'IBM Plex Mono'; font-weight: 500; src: url(/fonts/ibm-plex-mono-latin-500-normal.woff2) format('woff2'); }
+  @font-face { font-family: 'IBM Plex Mono'; font-weight: 700; src: url(/fonts/ibm-plex-mono-latin-700-normal.woff2) format('woff2'); }
+  :root {
+    --ink: #05070d; --night: #0a0f1e; --panel: rgba(8, 11, 22, 0.66); --panel-solid: #0b0f1d;
+    --line: rgba(125, 249, 255, 0.18); --line-strong: rgba(125, 249, 255, 0.42);
+    --text: #e8eefc; --muted: #8b95b3; --dim: #5b6480;
+    --signal: #ff6a2b; --signal-soft: rgba(255, 106, 43, 0.16);
+    --ghost: #7df9ff; --ghost-soft: rgba(125, 249, 255, 0.12);
+    --good: #6dffb1; --bad: #ff5d73; --boost: #ffd23f;
+    --font: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background:
+      radial-gradient(ellipse at 20% -10%, rgba(125, 249, 255, 0.08), rgba(5, 7, 13, 0) 55%),
+      radial-gradient(ellipse at 100% 110%, rgba(255, 106, 43, 0.07), rgba(5, 7, 13, 0) 50%),
+      var(--ink);
+    color: var(--text); font-family: var(--font);
+    font-feature-settings: 'zero' 1, 'ss02' 1; -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 1680px; margin: 0 auto; padding: 26px 32px 32px; display: grid; gap: 18px; }
+
+  .label { font-size: 10.5px; letter-spacing: 0.22em; text-transform: uppercase; color: var(--muted); }
+  .num { font-variant-numeric: tabular-nums; }
+
+  .panel { background: var(--panel); border: 1px solid var(--line); position: relative; }
+  .panel::before, .panel::after { content: ''; position: absolute; width: 10px; height: 10px;
+    border-color: var(--ghost); border-style: solid; opacity: 0.9; pointer-events: none; }
+  .panel::before { top: -1px; left: -1px; border-width: 1px 0 0 1px; }
+  .panel::after { bottom: -1px; right: -1px; border-width: 0 1px 1px 0; }
+
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  header svg { width: 44px; height: 44px; flex: none; }
+  .wordmark { font-weight: 700; font-size: 34px; letter-spacing: 0.08em; line-height: 1;
+    text-shadow: 0 0 24px rgba(125, 249, 255, 0.35), 0 0 2px rgba(125, 249, 255, 0.8); }
+  .wordmark .o { color: var(--signal); text-shadow: 0 0 24px rgba(255, 106, 43, 0.7); }
+  .sub { display: grid; gap: 4px; margin-left: 6px; padding-left: 16px; border-left: 1px solid var(--line); }
+  .sub b { font-size: 15px; letter-spacing: 0.18em; font-weight: 500; }
+  .live { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; font-size: 11px;
+    letter-spacing: 0.2em; color: var(--good); }
+  .live.off { color: var(--dim); }
+  .live i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; box-shadow: 0 0 10px currentColor; }
+  @media (prefers-reduced-motion: no-preference) { .live:not(.off) i { animation: pulse 1.6s infinite; } }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+
+  .controls { display: flex; gap: 26px; flex-wrap: wrap; align-items: flex-end; padding: 16px 18px; }
+  .group { display: grid; gap: 8px; }
+  .seg { display: flex; gap: 6px; }
+  .seg button { font: inherit; font-size: 15px; letter-spacing: 0.08em; padding: 10px 18px; min-width: 64px;
+    color: var(--muted); background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line); cursor: pointer; }
+  .seg button:hover { color: var(--text); border-color: var(--line-strong); }
+  .seg button.on { color: var(--text); background: var(--signal-soft); border-color: var(--signal);
+    box-shadow: 0 0 18px rgba(255, 106, 43, 0.25); }
+  .drop { font: inherit; font-size: 14px; font-weight: 700; letter-spacing: 0.2em; padding: 11px 20px;
+    color: #120600; background: linear-gradient(90deg, var(--signal), #ff8f4a); border: none; cursor: pointer;
+    clip-path: polygon(0 0, 100% 0, 100% 70%, calc(100% - 12px) 100%, 0 100%);
+    box-shadow: 0 0 30px rgba(255, 106, 43, 0.3); }
+  .drop:hover { box-shadow: 0 0 48px rgba(255, 106, 43, 0.5); }
+  button:focus-visible { outline: 2px solid var(--ghost); outline-offset: 2px; }
+
+  .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  .stat { padding: 16px 20px 18px; }
+  .stat .big { display: block; margin-top: 6px; font-size: 64px; font-weight: 700; line-height: 1;
+    text-shadow: 0 0 28px rgba(125, 249, 255, 0.28); }
+  .stat.signal .big { color: var(--signal); text-shadow: 0 0 28px rgba(255, 106, 43, 0.45); }
+  .stat .foot { margin-top: 8px; font-size: 12px; color: var(--muted); }
+
+  .body { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 14px; }
+  .pits { padding: 16px 18px; min-height: 420px; }
+  .region { margin-top: 14px; }
+  .region-head { display: flex; align-items: baseline; gap: 12px; padding-bottom: 8px; margin-bottom: 10px;
+    border-bottom: 1px solid var(--line); }
+  .region-head b { font-size: 15px; letter-spacing: 0.12em; }
+  .region-head span { font-size: 12px; color: var(--muted); }
+  .garages { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+  .garage { position: relative; overflow: hidden; height: 74px; padding: 8px 10px;
+    border: 1px solid var(--line); background: rgba(0, 0, 0, 0.35); }
+  .garage .fill { position: absolute; left: 0; right: 0; bottom: 0;
+    background: linear-gradient(0deg, rgba(125, 249, 255, 0.32), rgba(125, 249, 255, 0.08)); }
+  .garage .n { position: relative; font-size: 24px; font-weight: 700; }
+  .garage .id { position: relative; font-size: 10px; letter-spacing: 0.1em; color: var(--muted); }
+  .garage.new { border-color: var(--signal); box-shadow: inset 0 0 0 1px rgba(255, 106, 43, 0.4); }
+  .garage.new::after { content: 'NEW'; position: absolute; top: 7px; right: 8px; font-size: 9.5px;
+    letter-spacing: 0.2em; color: var(--signal); }
+  .garage.idle .n { color: var(--dim); }
+  @media (prefers-reduced-motion: no-preference) { .garage .fill { transition: height 0.6s ease; } }
+  .empty { margin-top: 18px; font-size: 13px; color: var(--muted); }
+
+  .side { display: grid; gap: 14px; align-content: start; }
+  .side .panel { padding: 14px 16px; }
+  .rows { display: grid; grid-template-columns: 1fr auto; gap: 7px 12px; margin-top: 10px; font-size: 13px; }
+  .rows dt { color: var(--muted); }
+  .rows dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  .rows .bad { color: var(--bad); }
+  .split { display: flex; height: 8px; margin-top: 10px; background: rgba(0, 0, 0, 0.4); border: 1px solid var(--line); }
+  .split i { display: block; height: 100%; }
+  .err { margin-top: 10px; font-size: 11px; color: var(--bad); word-break: break-word; min-height: 1em; }
+
+  @media (max-width: 1150px) {
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .body { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <svg viewBox="0 0 48 48" aria-hidden="true">
+      <defs><linearGradient id="lg" x1="0" x2="1"><stop offset="0" stop-color="#7df9ff" stop-opacity="0.1"/><stop offset="1" stop-color="#7df9ff"/></linearGradient></defs>
+      <path d="M8 30c0-12 9-22 20-22 8 0 12 5 12 11 0 9-9 11-15 11-5 0-7 3-7 6 0 3 3 5 8 5" fill="none" stroke="url(#lg)" stroke-width="3" stroke-linecap="round"/>
+      <path d="M26 41c6 0 13-3 14-9" fill="none" stroke="#ff6a2b" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="40" cy="32" r="3.2" fill="#ff6a2b"/><circle cx="28" cy="8" r="2.2" fill="#7df9ff"/>
+    </svg>
+    <div class="wordmark">LAMBDA<span class="o">LINE</span></div>
+    <div class="sub"><b>RACE CONTROL</b><span class="label" id="target"></span></div>
+    <span class="live off" id="live"><i></i><span id="status">CONNECTING</span></span>
+  </header>
+
+  <section class="panel controls" aria-label="Controls">
+    <div class="group"><span class="label">Viewers on the live board</span><div class="seg" id="viewers"></div></div>
+    <div class="group"><span class="label">Laps posted</span><div class="seg" id="laps"></div></div>
+    <button class="drop" id="drop" type="button">DROP 20% OF STREAMS</button>
+  </section>
+
+  <section class="stats">
+    <div class="panel stat"><span class="label">Viewers connected</span><span class="big num" id="s-viewers">0</span><div class="foot num" id="s-viewers-sub"></div></div>
+    <div class="panel stat signal"><span class="label">Execution environments</span><span class="big num" id="s-envs">0</span><div class="foot num" id="s-envs-sub"></div></div>
+    <div class="panel stat"><span class="label">Streams per environment</span><span class="big num" id="s-per">0</span><div class="foot num" id="s-per-sub"></div></div>
+    <div class="panel stat"><span class="label">Laps replayed / s</span><span class="big num" id="s-laps">0</span><div class="foot num" id="s-laps-sub"></div></div>
+  </section>
+
+  <section class="body">
+    <div class="panel pits">
+      <span class="label">Execution environments holding the streams</span>
+      <div id="regions"><p class="empty">No traffic yet. Pick a viewer count above.</p></div>
+    </div>
+    <div class="side">
+      <div class="panel"><span class="label">Revision split</span><div class="split" id="split"></div><dl class="rows" id="versions"></dl></div>
+      <div class="panel"><span class="label">Timing, last 10 s</span><dl class="rows" id="latency"></dl></div>
+      <div class="panel"><span class="label">Fresh environments</span><dl class="rows" id="cold"></dl></div>
+      <div class="panel"><span class="label">Problems</span><dl class="rows" id="problems"></dl><div class="err" id="error"></div></div>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  const VIEWER_STEPS = [0, 100, 500, 1000, 2000];
+  const LAP_STEPS = [0, 2, 10, 25];
+  const SPLIT_COLORS = ['var(--ghost)', 'var(--signal)', 'var(--boost)', 'var(--good)'];
+  const $ = (id) => document.getElementById(id);
+  const fmt = (n) => (n === null || n === undefined ? '-' : Number(n).toLocaleString('en-US'));
+  const ms = (n) => (n === null || n === undefined ? '-' : `${n} ms`);
+
+  const control = (body) =>
+    fetch('/control', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+  function buttons(groupId, steps, label, key) {
+    for (const step of steps) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.value = String(step);
+      b.textContent = step === 0 ? 'OFF' : label(step);
+      b.addEventListener('click', () => control({ [key]: step }));
+      $(groupId).appendChild(b);
+    }
+  }
+  buttons('viewers', VIEWER_STEPS, (n) => n.toLocaleString('en-US'), 'viewers');
+  buttons('laps', LAP_STEPS, (n) => `${n}/s`, 'runsPerSecond');
+  $('drop').addEventListener('click', () => control({ drop: 0.2 }));
+
+  const mark = (groupId, value) => {
+    for (const b of $(groupId).querySelectorAll('button')) b.classList.toggle('on', Number(b.dataset.value) === value);
+  };
+
+  function rows(dl, pairs) {
+    dl.replaceChildren();
+    for (const [k, v, cls] of pairs) {
+      const dt = document.createElement('dt'); dt.textContent = k;
+      const dd = document.createElement('dd'); dd.textContent = v; if (cls) dd.className = cls;
+      dl.append(dt, dd);
+    }
+  }
+
+  const share = (counts) => {
+    const total = Object.values(counts).reduce((a, b) => a + b, 0);
+    return Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([v, n]) => [v, total ? n / total : 0]);
+  };
+
+  function render(s) {
+    $('target').textContent = `${s.label} · ${s.circuit}`;
+    mark('viewers', s.target.viewers);
+    mark('laps', s.target.runsPerSecond);
+
+    const busy = s.environments.filter((e) => e.streams > 0);
+    $('s-viewers').textContent = fmt(s.viewers.open);
+    $('s-viewers-sub').textContent = `TARGET ${fmt(s.target.viewers)}${s.viewers.connecting ? ` · ${fmt(s.viewers.connecting)} CONNECTING` : ''}`;
+    $('s-envs').textContent = fmt(busy.length);
+    const regionCount = Object.keys(s.regions).length;
+    $('s-envs-sub').textContent = `${fmt(s.environments.length)} SEEN · ${regionCount} ${regionCount === 1 ? 'REGION' : 'REGIONS'}`;
+    $('s-per').textContent = busy.length ? fmt(Math.round(s.viewers.open / busy.length)) : '0';
+    $('s-per-sub').textContent = busy.length ? `BUSIEST ${fmt(Math.max(...busy.map((e) => e.streams)))} · LIMIT 96` : 'LIMIT 96';
+    $('s-laps').textContent = fmt(s.runs.perSecond);
+    $('s-laps-sub').textContent = s.runs.replayP50 === null ? 'EVERY LAP IS REPLAYED' : `REPLAY ${s.runs.replayP50} MS PER LAP`;
+
+    const byRegion = new Map();
+    for (const e of s.environments) {
+      if (!byRegion.has(e.region)) byRegion.set(e.region, []);
+      byRegion.get(e.region).push(e);
+    }
+    const regions = $('regions');
+    regions.replaceChildren();
+    if (byRegion.size === 0) {
+      const p = document.createElement('p'); p.className = 'empty'; p.textContent = 'No traffic yet. Pick a viewer count above.';
+      regions.appendChild(p);
+    }
+    const scale = Math.max(96, ...s.environments.map((e) => e.streams));
+    for (const [region, envs] of byRegion) {
+      const block = document.createElement('div'); block.className = 'region';
+      const head = document.createElement('div'); head.className = 'region-head';
+      const name = document.createElement('b'); name.textContent = region.toUpperCase();
+      const meta = document.createElement('span');
+      meta.textContent = `${envs.filter((e) => e.streams > 0).length} holding streams · ${fmt(s.regions[region] ?? 0)} streams`;
+      head.append(name, meta);
+      const grid = document.createElement('div'); grid.className = 'garages';
+      for (const e of envs) {
+        const tile = document.createElement('div');
+        tile.className = `garage${e.isNew ? ' new' : ''}${e.streams === 0 ? ' idle' : ''}`;
+        tile.title = `${e.id} · ${e.version} · up ${e.ageSeconds} s`;
+        const fill = document.createElement('div'); fill.className = 'fill';
+        fill.style.height = `${Math.round((e.streams / scale) * 100)}%`;
+        const n = document.createElement('div'); n.className = 'n num'; n.textContent = fmt(e.streams);
+        const id = document.createElement('div'); id.className = 'id'; id.textContent = e.id;
+        tile.append(fill, n, id);
+        grid.appendChild(tile);
+      }
+      block.append(head, grid);
+      regions.appendChild(block);
+    }
+
+    const requests = share(s.versions.requests);
+    const split = $('split');
+    split.replaceChildren();
+    requests.forEach(([, p], i) => {
+      const seg = document.createElement('i');
+      seg.style.width = `${(p * 100).toFixed(1)}%`;
+      seg.style.background = SPLIT_COLORS[i % SPLIT_COLORS.length];
+      split.appendChild(seg);
+    });
+    const streams = share(s.versions.streams);
+    rows($('versions'), [
+      ...requests.map(([v, p]) => [`${v} · requests`, `${Math.round(p * 100)}%`]),
+      ...streams.map(([v, p]) => [`${v} · streams`, `${Math.round(p * 100)}%`]),
+    ].concat(requests.length || streams.length ? [] : [['No answers yet', '-']]));
+
+    rows($('latency'), [
+      ['Lap post p50 / p99', `${ms(s.runs.p50)} / ${ms(s.runs.p99)}`],
+      ['Server replay p50', ms(s.runs.replayP50)],
+      ['whoami p50 / p99', `${ms(s.whoami.p50)} / ${ms(s.whoami.p99)}`],
+    ]);
+    rows($('cold'), s.coldStarts.length
+      ? s.coldStarts.map((c) => [`${c.region} · ${c.id}`, `${c.secondsAgo} s ago`])
+      : [['None yet', '-']]);
+    rows($('problems'), [
+      ['Laps rejected (4xx)', fmt(s.runs.rejected), s.runs.rejected ? 'bad' : ''],
+      ['Throttled (429)', fmt(s.runs.throttled), s.runs.throttled ? 'bad' : ''],
+      ['Errors (5xx, network)', fmt(s.runs.errors), s.runs.errors ? 'bad' : ''],
+      ['Stream failures / min', fmt(s.viewers.failuresPerMinute), s.viewers.failuresPerMinute ? 'bad' : ''],
+      ['Reconnects / min', fmt(s.viewers.reconnectsPerMinute)],
+    ]);
+    $('error').textContent = s.lastError ?? '';
+  }
+
+  const es = new EventSource('/events');
+  es.onopen = () => { $('live').classList.remove('off'); $('status').textContent = 'LIVE'; };
+  es.onerror = () => { $('live').classList.add('off'); $('status').textContent = 'RECONNECTING'; };
+  es.onmessage = (ev) => render(JSON.parse(ev.data));
+})();
+</script>
+</body>
+</html>
