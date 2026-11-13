@@ -122,7 +122,6 @@ test('the northern lights are three curtains, green at the hem, hung far beyond 
   assert.ok(AURORA_DISTANCE > 2000 && AURORA_DISTANCE < 4500);
 });
 
-test('the event build is held on the Malmö circuit', () => {
-  assert.equal(LOCKED_CIRCUIT, 'malmo');
-  assert.ok(circuitById(LOCKED_CIRCUIT!), 'the locked circuit exists');
+test('every circuit is open: no event lock is set', () => {
+  assert.equal(LOCKED_CIRCUIT, null);
 });

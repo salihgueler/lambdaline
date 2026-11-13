@@ -174,9 +174,9 @@ export const DEFAULT_CIRCUIT = CIRCUITS[0].id;
 /**
  * At an event the game can be held on one circuit: the title screen opens on
  * it and its other tabs are disabled. Null lets players switch freely.
- * Øredev 2026 (Malmö, 4-6 November) races only the longship.
+ * Set it to a circuit id (e.g. 'malmo' for Øredev 2026) only for an event build.
  */
-export const LOCKED_CIRCUIT: string | null = 'malmo';
+export const LOCKED_CIRCUIT: string | null = null;
 
 export function circuitById(id: string): CircuitDef | undefined {
   return CIRCUITS.find((c) => c.id === id);
