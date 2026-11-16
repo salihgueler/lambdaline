@@ -123,6 +123,35 @@ export const longshipPoint = screenFrame(LONGSHIP_DRAWING, LONGSHIP_SCALE);
 /** The sail's opening inside the road, in drawing coordinates: aft, fore, yard and foot. */
 export const LONGSHIP_SAIL = { aft: 300, fore: 520, yard: 140, foot: 270 } as const;
 
+// Lake Zurich from above, north up: the city end at the top left, where the
+// Limmat leaves the lake under the Quaibrücke, the west shore down past
+// Thalwil, Horgen and the Au peninsula, the narrows at Rapperswil, the
+// Obersee, and back up the east shore (the Gold Coast). Squashed along its
+// length, the real lake is about ten times longer than it is wide.
+const LAKE_ZURICH = fromScreen(
+  [
+    [40, 0], // Bellevue, the city end
+    [0, 40], // Bürkliplatz, turning down the west shore
+    [70, 170], // Thalwil
+    [190, 290], // Horgen
+    [300, 340], // Wädenswil
+    [350, 300], // tip of the Au peninsula
+    [410, 360], // Richterswil
+    [520, 390], // Pfäffikon
+    [570, 368], // Hurden, the narrows
+    [680, 385], // Obersee, south shore
+    [720, 345], // Schmerikon, the far end
+    [670, 320], // Obersee, north shore
+    [580, 332], // Rapperswil, the narrows
+    [470, 290], // Stäfa
+    [320, 200], // Meilen
+    [180, 90], // Küsnacht
+    [100, 20], // Zollikon
+  ],
+  0.97,
+);
+const LAKE_ZURICH_RADII = [22, 24, 120, 100, 40, 26, 40, 80, 50, 40, 20, 40, 50, 100, 120, 100, 40];
+
 export const CIRCUITS: readonly CircuitDef[] = [
   {
     id: 'pankow',
@@ -166,6 +195,15 @@ export const CIRCUITS: readonly CircuitDef[] = [
     blurb: 'A Viking longship, under the Øresund Bridge and past the Turning Torso.',
     // The grid sits at the stern end of the keel, so the lap ends on the bridge.
     build: () => shapedTrack(0x3a1f0, LONGSHIP, LONGSHIP_RADII, LONGSHIP_DRAWING.length - 1, 0.93),
+  },
+  {
+    id: 'zurich',
+    number: 6,
+    name: 'Grosser Preis vo Züri',
+    short: 'Zürich',
+    blurb: 'Around Lake Zurich: down the west shore to the Obersee, back along the Gold Coast.',
+    // The grid sits just past the city end, so the lap finishes coming round Bellevue.
+    build: () => shapedTrack(0x2e81c, LAKE_ZURICH, LAKE_ZURICH_RADII, 1, 0.25),
   },
 ];
 
