@@ -119,6 +119,22 @@ export const LIVERIES: readonly Livery[] = [
     decal: 'none',
     mark: 0xffc200,
   },
+  {
+    // The Swiss flag: red with the white cross, which from behind reads as
+    // the cross's upright down the middle of the wing. The red is Pantone 485
+    // as the Federal Department of Foreign Affairs gives it (#DA291C on screen).
+    id: 'schweiz',
+    name: 'Schweiz',
+    hull: 0xda291c,
+    metalness: 0.5,
+    pods: [0xffffff, 0xffffff],
+    lights: [0xffffff, 0xffffff],
+    glow: 0xda291c,
+    wing: [0xda291c, 0xffffff, 0xda291c],
+    trim: 0xffffff,
+    decal: 'none',
+    mark: 0xffffff,
+  },
 ];
 
 export const DEFAULT_LIVERY: CarId = 'lambdaline';
