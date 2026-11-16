@@ -24,7 +24,7 @@ export const TRAM_LANE = TRACK_HALF_WIDTH + 3.4;
 const MAST_EVERY = 8;
 const MAST_HEIGHT = 9;
 /** The water lies this far below the lowest point of the road. */
-export const WATER_BELOW = 14;
+export const WATER_BELOW = 5;
 
 // Grossmünster. Source: German Wikipedia (twin towers 64 m, west front on the Limmat).
 // St. Peter. Source: Wikipedia (tower 64 m with a 24 m helmet roof, clock faces
@@ -42,7 +42,7 @@ export const OLD_TOWN = { front: -45, back: -560, left: -300, right: 220, river:
 
 interface ZurichMaterials {
   water: THREE.MeshStandardMaterial;
-  shore: THREE.LineBasicMaterial;
+  shore: THREE.MeshBasicMaterial;
   neon: THREE.LineBasicMaterial;
   wire: THREE.LineBasicMaterial;
   deck: THREE.MeshStandardMaterial;
@@ -62,18 +62,24 @@ interface ZurichMaterials {
   hull: THREE.MeshStandardMaterial;
   windows: THREE.MeshBasicMaterial;
   beacon: THREE.MeshBasicMaterial;
-  hill: THREE.MeshStandardMaterial;
-  rock: THREE.MeshStandardMaterial;
-  snow: THREE.MeshStandardMaterial;
 }
 
 // Shared between builds, like Milan's. World.dispose frees geometry only.
 let mats: ZurichMaterials | null = null;
 function materials(): ZurichMaterials {
   mats ??= {
-    // Night water: dark, a little glossy, lit faintly from below so the shape of the lake reads.
-    water: new THREE.MeshStandardMaterial({ color: 0x0b2a44, roughness: 0.25, metalness: 0.6, emissive: 0x06223a, emissiveIntensity: 0.9 }),
-    shore: new THREE.LineBasicMaterial({ color: new THREE.Color(COLORS.ghostDeep).multiplyScalar(1.1), toneMapped: false, transparent: true, opacity: 0.7 }),
+    // Night water: deep blue with moonlit ripples, bright enough to read as a
+    // lake from the road. The ripples are an emissive texture, so they show
+    // with no light on them; the surface still stays under the bloom threshold.
+    water: new THREE.MeshStandardMaterial({
+      color: 0x123f66,
+      roughness: 0.2,
+      metalness: 0.5,
+      emissive: 0xffffff,
+      emissiveMap: rippleTexture(),
+      emissiveIntensity: 0.55,
+    }),
+    shore: new THREE.MeshBasicMaterial({ color: new THREE.Color(COLORS.ghostDeep).multiplyScalar(1.6), toneMapped: false, side: THREE.DoubleSide }),
     neon: new THREE.LineBasicMaterial({ color: new THREE.Color(COLORS.ghost).multiplyScalar(1.05), toneMapped: false, transparent: true, opacity: 0.9 }),
     wire: new THREE.LineBasicMaterial({ color: 0x9aa4b4, transparent: true, opacity: 0.6 }),
     deck: new THREE.MeshStandardMaterial({ color: 0x14161f, roughness: 0.6, metalness: 0.5 }),
@@ -109,12 +115,53 @@ function materials(): ZurichMaterials {
     hull: new THREE.MeshStandardMaterial({ color: 0xe6e8ec, roughness: 0.6, emissive: 0x2a2c30, emissiveIntensity: 0.7 }),
     windows: new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffd08a).multiplyScalar(1.6), toneMapped: false }),
     beacon: new THREE.MeshBasicMaterial({ color: 0xff3030, fog: false }),
-    // Far scenery skips the fog, like Milan's skyline, so it stays on the horizon.
-    hill: new THREE.MeshStandardMaterial({ color: 0x141a26, roughness: 1, emissive: 0x0a0f1a, emissiveIntensity: 1, fog: false, flatShading: true }),
-    rock: new THREE.MeshStandardMaterial({ color: 0x232a3a, roughness: 1, emissive: 0x111726, emissiveIntensity: 1, fog: false, flatShading: true }),
-    snow: new THREE.MeshStandardMaterial({ color: 0xc8d4ea, roughness: 0.8, emissive: 0x5a6884, emissiveIntensity: 0.9, fog: false, flatShading: true }),
   };
   return mats;
+}
+
+/** Meters of lake one ripple tile covers. */
+const RIPPLE_TILE = 48;
+
+/**
+ * Moonlit ripples: a deep blue with short pale dashes, the way small waves
+ * catch the light. Built from bytes so it also loads in Node.
+ */
+function rippleTexture(): THREE.DataTexture {
+  const size = 128;
+  const data = new Uint8Array(size * size * 4);
+  for (let i = 0; i < size * size; i++) {
+    data[i * 4] = 18;
+    data[i * 4 + 1] = 52;
+    data[i * 4 + 2] = 92;
+    data[i * 4 + 3] = 255;
+  }
+  let seed = 23;
+  const rnd = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let d = 0; d < 260; d++) {
+    const x0 = Math.floor(rnd() * size);
+    const y = Math.floor(rnd() * size);
+    const len = 3 + Math.floor(rnd() * 9);
+    const bright = 0.5 + rnd() * 0.5;
+    for (let k = 0; k < len; k++) {
+      const x = (x0 + k) % size;
+      // Brightest in the middle of each dash.
+      const t = bright * Math.sin((Math.PI * (k + 0.5)) / len);
+      const i = (y * size + x) * 4;
+      data[i] = Math.max(data[i], Math.round(18 + t * 150));
+      data[i + 1] = Math.max(data[i + 1], Math.round(52 + t * 160));
+      data[i + 2] = Math.max(data[i + 2], Math.round(92 + t * 150));
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1 / RIPPLE_TILE, 1 / RIPPLE_TILE);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 8;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 /** The landmarks of the Zurich circuit. */
@@ -143,14 +190,14 @@ export function waterLevel(track: Track): number {
  * The shoreline: the road's inner edge pushed 3 m further in, so the water
  * fills the lake right up to the road and no further.
  */
-export function lakeShore(track: Track): Array<{ x: number; z: number }> {
+export function lakeShore(track: Track, further = 0): Array<{ x: number; z: number }> {
   let area = 0;
   for (let i = 0; i < track.n; i++) {
     const j = (i + 1) % track.n;
     area += track.x[i] * track.z[j] - track.x[j] * track.z[i];
   }
   const inward = area > 0 ? 1 : -1;
-  const off = TRACK_HALF_WIDTH + 3;
+  const off = TRACK_HALF_WIDTH + 3 + further;
   const shore: Array<{ x: number; z: number }> = [];
   for (let i = 0; i < track.n; i += 2) {
     shore.push({ x: track.x[i] - inward * track.tz[i] * off, z: track.z[i] + inward * track.tx[i] * off });
@@ -168,9 +215,21 @@ function placeLake(track: Track): THREE.Group {
   const root = new THREE.Group();
   root.name = 'lake-zurich';
   root.add(new THREE.Mesh(water, k.water));
-  const line = shore.map((p) => new THREE.Vector3(p.x, y + 0.2, p.z));
-  line.push(line[0].clone());
-  root.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(line), k.shore));
+  // A lit band 2.5 m wide just inside the shore, so the edge of the lake reads from the road.
+  const band: number[] = [];
+  const inner = lakeShore(track, 2.5);
+  const m = shore.length;
+  for (let i = 0; i < m; i++) {
+    const a = shore[i];
+    const b = shore[(i + 1) % m];
+    const a2 = inner[i];
+    const b2 = inner[(i + 1) % m];
+    const yy = y + 0.15;
+    band.push(a.x, yy, a.z, b.x, yy, b.z, b2.x, yy, b2.z, a.x, yy, a.z, b2.x, yy, b2.z, a2.x, yy, a2.z);
+  }
+  const bandGeo = new THREE.BufferGeometry();
+  bandGeo.setAttribute('position', new THREE.Float32BufferAttribute(band, 3));
+  root.add(new THREE.Mesh(bandGeo, k.shore));
   return root;
 }
 
@@ -503,23 +562,101 @@ function placeOldTown(track: Track): THREE.Group {
 // ---------------------------------------------------------------------------
 // Uetliberg, the Alps and the steamers
 
-/** A ridge of low peaks rising out of the clouds, with the last `snow` of each one white. */
-function range(peaks: Array<[number, number, number, number]>, snow: number): THREE.Group {
-  const k = materials();
-  const rock: THREE.BufferGeometry[] = [];
-  const white: THREE.BufferGeometry[] = [];
-  for (const [x, z, h, r] of peaks) {
-    rock.push(new THREE.ConeGeometry(r, h, 7, 1).rotateY(x * 0.01).translate(x, h / 2, z));
-    if (snow > 0) {
-      const sh = h * snow;
-      white.push(new THREE.ConeGeometry(r * snow * 1.03, sh, 7, 1).rotateY(x * 0.01).translate(x, h - sh / 2 + 0.5, z));
-    }
-  }
-  const g = new THREE.Group();
-  g.add(new THREE.Mesh(merge(rock), snow > 0 ? k.rock : k.hill));
-  if (white.length) g.add(new THREE.Mesh(merge(white), k.snow));
-  return g;
+/** Smooth value noise in [0, 1], from a fixed hash so every build is the same. */
+function noise(x: number, z: number): number {
+  const hash = (i: number, j: number): number => {
+    const h = Math.sin(i * 127.1 + j * 311.7) * 43758.5453;
+    return h - Math.floor(h);
+  };
+  const i = Math.floor(x);
+  const j = Math.floor(z);
+  const fx = x - i;
+  const fz = z - j;
+  const u = fx * fx * (3 - 2 * fx);
+  const v = fz * fz * (3 - 2 * fz);
+  const a = hash(i, j) + (hash(i + 1, j) - hash(i, j)) * u;
+  const b = hash(i, j + 1) + (hash(i + 1, j + 1) - hash(i, j + 1)) * u;
+  return a + (b - a) * v;
 }
+
+/** Ridged noise: sharp crests where plain noise crosses its middle, the way rock ridges break up a slope. */
+function ridged(x: number, z: number, octaves: number): number {
+  let sum = 0;
+  let amp = 0.5;
+  let f = 1;
+  for (let o = 0; o < octaves; o++) {
+    sum += amp * (1 - Math.abs(noise(x * f, z * f) * 2 - 1)) ** 2;
+    f *= 2.1;
+    amp *= 0.5;
+  }
+  return sum;
+}
+
+/** A summit: x, z, height and how wide its flanks spread, in meters. */
+type Summit = [number, number, number, number];
+
+interface TerrainSpec {
+  width: number;
+  depth: number;
+  segX: number;
+  segZ: number;
+  summits: Summit[];
+  /** Flank shape: below 2 gives pointed summits with concave flanks, 2 gives round hills. */
+  sharpness: number;
+  /** How much ridged noise breaks up the slopes, as a share of the local height. */
+  crags: number;
+  /** Height above which gentle slopes hold snow, or Infinity for none. */
+  snowLine: number;
+  rock: number;
+  snow: number;
+}
+
+/**
+ * A heightfield: the highest summit wins at each point, so there are real
+ * saddles between peaks, and ridged noise cuts gullies and arêtes into the
+ * flanks. The shading is baked into vertex colors from a fixed moonlight
+ * direction, so the range reads at night with no lights, and it fades into
+ * the cloud color at its foot.
+ */
+function terrain(spec: TerrainSpec): THREE.Mesh {
+  const geo = new THREE.PlaneGeometry(spec.width, spec.depth, spec.segX, spec.segZ).rotateX(-Math.PI / 2);
+  const pos = geo.getAttribute('position');
+  const height = (x: number, z: number): number => {
+    let h = 0;
+    for (const [sx, sz, sh, w] of spec.summits) {
+      const r = Math.hypot((x - sx) / w, (z - sz) / (w * 0.8));
+      h = Math.max(h, sh * Math.exp(-(r ** spec.sharpness)));
+    }
+    const rough = ridged(x / 260, z / 260, 5);
+    return h * (1 - spec.crags + spec.crags * 2 * rough);
+  };
+  for (let i = 0; i < pos.count; i++) pos.setY(i, height(pos.getX(i), pos.getZ(i)));
+  geo.computeVertexNormals();
+  const nrm = geo.getAttribute('normal');
+  const light = new THREE.Vector3(-0.45, 0.6, 0.65).normalize();
+  const rock = new THREE.Color(spec.rock);
+  const snow = new THREE.Color(spec.snow);
+  const haze = new THREE.Color(COLORS.cloud);
+  const colors: number[] = [];
+  const c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    const n = new THREE.Vector3(nrm.getX(i), nrm.getY(i), nrm.getZ(i));
+    const lit = 0.3 + 0.7 * Math.max(0, n.dot(light));
+    // Snow holds above the line on slopes gentle enough, with a ragged edge.
+    const line = spec.snowLine + (noise(pos.getX(i) / 90, pos.getZ(i) / 90) - 0.5) * 70;
+    const white = y > line && n.y > 0.5 ? Math.min(1, (y - line) / 25) : 0;
+    c.copy(rock).lerp(snow, white).multiplyScalar(lit);
+    // The foot fades into the clouds it rises from.
+    c.lerp(haze, THREE.MathUtils.clamp(1 - (y - 20) / 140, 0, 1) * 0.85);
+    colors.push(c.r, c.g, c.b);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  // One material for every terrain, shared between builds like the others.
+  terrainMat ??= new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
+  return new THREE.Mesh(geo, terrainMat);
+}
+let terrainMat: THREE.MeshBasicMaterial | null = null;
 
 /** Track extents, for placing the far scenery. */
 function extents(track: Track): { xMin: number; xMax: number; zMin: number; zMax: number } {
@@ -545,20 +682,34 @@ export const UETLIBERG = { distance: 650, tower: 180 } as const;
 function placeUetliberg(track: Track): THREE.Group {
   const k = materials();
   const { xMax, zMax } = extents(track);
-  const ridge = range(
-    [
-      [0, -260, 150, 170],
-      [0, -120, 190, 190],
-      [0, 20, 215, 200],
-      [0, 160, 200, 190],
-      [0, 300, 165, 170],
+  // A long, rounded, wooded ridge running north to south, no snow.
+  const crest = 215;
+  const ridge = new THREE.Group();
+  const hill = terrain({
+    width: 520,
+    depth: 1100,
+    segX: 52,
+    segZ: 110,
+    summits: [
+      [0, -380, crest * 0.75, 260],
+      [0, -150, crest * 0.92, 280],
+      [0, 20, crest, 300],
+      [0, 220, crest * 0.9, 280],
+      [0, 420, crest * 0.7, 250],
     ],
-    0,
-  );
+    sharpness: 2,
+    crags: 0.12,
+    snowLine: Infinity,
+    rock: 0x1c2a2a,
+    snow: 0xffffff,
+  });
+  hill.name = 'uetliberg-hill';
+  ridge.add(hill);
   const tower = new THREE.Group();
   tower.add(new THREE.Mesh(merge([new THREE.CylinderGeometry(1.5, 3.5, UETLIBERG.tower, 10).translate(0, UETLIBERG.tower / 2, 0), box(9, 6, 9, 0, UETLIBERG.tower * 0.55, 0)]), k.steel));
   for (const y of [UETLIBERG.tower * 0.5, UETLIBERG.tower * 0.8, UETLIBERG.tower]) tower.add(new THREE.Mesh(box(1.6, 1.6, 1.6, 0, y, 0), k.beacon));
-  tower.position.set(0, 205, 20);
+  // Stand it a little below the crest so its foot is in the hill, whatever the crags do.
+  tower.position.set(0, crest * 0.85, 20);
   ridge.add(tower);
   ridge.name = 'uetliberg';
   // Feet in the clouds, which lie at y = -70.
@@ -567,36 +718,50 @@ function placeUetliberg(track: Track): THREE.Group {
 }
 
 /** The Alps, far off to the south, the way you see them down the lake on a clear day. Our own shapes. */
-export const ALPS_DISTANCE = 1900;
-/** The heights below are shaped for the look, then scaled so the range sits low on the horizon. */
-const ALPS_SCALE = 0.6;
+export const ALPS_DISTANCE = 1700;
 
 function placeAlps(track: Track): THREE.Group {
   const { xMin, xMax, zMin } = extents(track);
   const cx = (xMin + xMax) / 2;
-  const peaks: Array<[number, number, number, number]> = [];
-  // Fixed so every build is the same: x across, depth, height, base radius.
-  const spec: Array<[number, number, number]> = [
-    [-1700, 0, 420],
-    [-1350, 120, 520],
-    [-1000, -60, 640],
-    [-700, 80, 560],
-    [-420, -40, 760],
-    [-120, 60, 690],
-    [180, -80, 820],
-    [480, 40, 600],
-    [760, -30, 720],
-    [1050, 90, 540],
-    [1350, -50, 650],
-    [1650, 60, 480],
+  // Fixed so every build is the same: x across, z (negative is further back),
+  // height and flank width. A high back row with a lower, nearer foreground.
+  const summits: Summit[] = [
+    [-2300, -150, 330, 300],
+    [-1900, -60, 400, 320],
+    [-1450, -220, 470, 360],
+    [-1050, -40, 380, 300],
+    [-700, -180, 520, 380],
+    [-300, -80, 450, 320],
+    [100, -240, 560, 400],
+    [450, -60, 430, 320],
+    [850, -200, 500, 360],
+    [1250, -50, 400, 310],
+    [1650, -170, 470, 350],
+    [2050, -80, 370, 300],
+    [2400, -160, 320, 280],
+    // Foreground hills, below the snow.
+    [-1600, 280, 170, 360],
+    [-600, 320, 150, 340],
+    [400, 300, 180, 380],
+    [1400, 330, 160, 350],
   ];
-  for (const [x, dz, h] of spec) peaks.push([cx + x, -dz, h * ALPS_SCALE, h * ALPS_SCALE * 0.75]);
-  // A lower row in front, without snow.
-  const front: Array<[number, number, number, number]> = spec.map(([x, , h], i) => [cx + x + 150, 260 + (i % 2) * 60, h * ALPS_SCALE * 0.4, h * ALPS_SCALE * 0.55]);
   const alps = new THREE.Group();
   alps.name = 'alps';
-  alps.add(range(peaks, 0.28), range(front, 0));
-  alps.position.set(0, -110, zMin - ALPS_DISTANCE);
+  const range = terrain({
+    width: 5600,
+    depth: 1000,
+    segX: 320,
+    segZ: 60,
+    summits,
+    sharpness: 1.25,
+    crags: 0.32,
+    snowLine: 300,
+    rock: 0x3a4660,
+    snow: 0xe8eefc,
+  });
+  range.name = 'alps-range';
+  alps.add(range);
+  alps.position.set(cx, -110, zMin - ALPS_DISTANCE);
   return alps;
 }
 

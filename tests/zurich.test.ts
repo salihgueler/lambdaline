@@ -57,7 +57,7 @@ test('the Quaibrücke carries the road round the city end, just before the start
 
 test('the water lies well under the road everywhere', () => {
   const y = waterLevel(track);
-  for (let i = 0; i < track.n; i++) assert.ok(track.y[i] - y > 10, `water ${track.y[i] - y} m under the road at ${i}`);
+  for (let i = 0; i < track.n; i++) assert.ok(track.y[i] - y > 4, `water ${track.y[i] - y} m under the road at ${i}`);
 });
 
 function inside(p: { x: number; z: number }, poly: Array<{ x: number; z: number }>): boolean {
