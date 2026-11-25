@@ -135,6 +135,37 @@ export const LIVERIES: readonly Livery[] = [
     decal: 'none',
     mark: 0xffffff,
   },
+  {
+    // Neon Vegas: a dark purple-black body with hot pink on the left and
+    // electric cyan on the right, and gold trim. The colors are ours.
+    id: 'vegas',
+    name: 'Vegas',
+    hull: 0x15101f,
+    metalness: 0.85,
+    pods: [0xff2d95, 0x19e3ff],
+    lights: [0xff5fb0, 0x6af0ff],
+    glow: 0xff2d95,
+    wing: [0xff2d95, 0x15101f, 0x19e3ff],
+    trim: 0xffc94a,
+    decal: 'none',
+    mark: 0xffc94a,
+  },
+  {
+    // The Japanese flag, the Nisshōki: a white field with the red disc, which
+    // from behind reads as the disc in the middle of the wing. The red is
+    // Japan's official crimson, #BC002D.
+    id: 'nippon',
+    name: 'Nippon',
+    hull: 0xf4f4f2,
+    metalness: 0.3,
+    pods: [0xbc002d, 0xbc002d],
+    lights: [0xff3b5f, 0xff3b5f],
+    glow: 0xbc002d,
+    wing: [0xf4f4f2, 0xbc002d, 0xf4f4f2],
+    trim: 0xbc002d,
+    decal: 'none',
+    mark: 0xbc002d,
+  },
 ];
 
 export const DEFAULT_LIVERY: CarId = 'lambdaline';

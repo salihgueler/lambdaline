@@ -155,6 +155,68 @@ export const lakePoint = screenFrame(LAKE_DRAWING, LAKE_SCALE);
 export const LAKE_OUTFLOW = { bellevue: LAKE_DRAWING[0], buerkliplatz: LAKE_DRAWING[1] } as const;
 const LAKE_ZURICH_RADII = [22, 24, 120, 100, 40, 26, 40, 80, 50, 40, 20, 40, 50, 100, 120, 100, 40];
 
+// The Strip from above, north up, squashed along its length and stretched
+// across it so the two legs stay clear of each other. The road goes north up
+// Las Vegas Boulevard (the east leg) and comes back down the I-15 side (the
+// west leg). The grid is just past the Welcome to Fabulous Las Vegas sign at
+// the south end, so every lap starts and ends under it. Vertices:
+// 0 Welcome sign and Mandalay Bay, 1 Luxor, 2 Excalibur, New York-New York and
+// MGM Grand, 3 the Bellagio bend, 4 Caesars Palace and Paris, 5 the Venetian
+// and the Sphere, 6 the Stratosphere hairpin, 7 the north end of the I-15 leg,
+// then down the west leg past the Spaghetti Bowl bends to 12, the airport end.
+const VEGAS_DRAWING: Array<[number, number]> = [
+  [4, 10],
+  [-3, -12],
+  [-1, -28],
+  [-12, -38],
+  [-2, -52],
+  [8, -62],
+  [26, -80],
+  [-2, -86],
+  [-30, -66],
+  [-24, -48],
+  [-36, -34],
+  [-30, -14],
+  [-34, 6],
+];
+const VEGAS_SCALE = 6.6;
+const VEGAS = fromScreen(VEGAS_DRAWING, VEGAS_SCALE);
+const VEGAS_RADII = [30, 40, 40, 30, 30, 30, 22, 22, 36, 30, 30, 40, 30];
+/** Points of the Strip drawing in world space, for the scenery placed by it. */
+export const vegasPoint = screenFrame(VEGAS_DRAWING, VEGAS_SCALE);
+
+// The Yamanote line from above, north up, drawn from the real station
+// positions: one drawing unit is 100 m of the real map (x = (longitude - 139.70)
+// * 903, y = -(latitude - 35.62) * 1110), shrunk to 1:20. The road runs the
+// Outer Loop, clockwise, and the grid sits just south of Tokyo Station.
+// Vertices: 0 Tokyo, 1 Shimbashi, 2 Hamamatsucho, 3 Shinagawa, 4 Osaki,
+// 5 Meguro, 6 Ebisu, 7 Shibuya, 8 Harajuku, 9 Shinjuku, 10 Takadanobaba,
+// 11 Ikebukuro, 12 Sugamo, 13 Tabata, 14 Nippori, 15 Ueno, 16 Akihabara.
+const TOKYO_DRAWING: Array<[number, number]> = [
+  [60.5, -67.7],
+  [52.4, -51.1],
+  [51.5, -38.9],
+  [35.2, -8.9],
+  [25.3, 0],
+  [14.4, -15.5],
+  [9, -30],
+  [1.8, -42.2],
+  [2.7, -55.5],
+  [-4, -77.7],
+  [3.6, -103.2],
+  [2, -122],
+  [35.2, -126.5],
+  [55, -137],
+  [64, -120],
+  [69.5, -104.3],
+  [65.9, -86.6],
+];
+const TOKYO_SCALE = 5.2;
+const TOKYO = fromScreen(TOKYO_DRAWING, TOKYO_SCALE);
+const TOKYO_RADII = [30, 30, 26, 22, 20, 24, 26, 30, 30, 18, 30, 18, 40, 18, 26, 30, 30];
+/** Points of the Yamanote drawing in world space, in the same 100 m units, for the scenery placed by it. */
+export const tokyoPoint = screenFrame(TOKYO_DRAWING, TOKYO_SCALE);
+
 export const CIRCUITS: readonly CircuitDef[] = [
   {
     id: 'pankow',
@@ -207,6 +269,24 @@ export const CIRCUITS: readonly CircuitDef[] = [
     blurb: 'Around Lake Zurich: down the west shore to the Obersee, back along the Gold Coast.',
     // The grid sits just past the city end, so the lap finishes coming round Bellevue.
     build: () => shapedTrack(0x2e81c, LAKE_ZURICH, LAKE_ZURICH_RADII, 1, 0.25),
+  },
+  {
+    id: 'vegas',
+    number: 7,
+    name: 'Las Vegas',
+    short: 'Las Vegas',
+    blurb: 'Up the Strip under the neon, round the Stratosphere, back down the I-15.',
+    // The grid sits just past the Welcome sign, so the lap finishes under it.
+    build: () => shapedTrack(0x4e8a5, VEGAS, VEGAS_RADII, 0, 0.2),
+  },
+  {
+    id: 'tokyo',
+    number: 8,
+    name: 'Tokyo',
+    short: 'Tokyo',
+    blurb: 'The Yamanote loop, past Shibuya and Shinjuku, with Tokyo Tower inside the ring.',
+    // The grid sits on the straight just south of Tokyo Station.
+    build: () => shapedTrack(0x70c10, TOKYO, TOKYO_RADII, 0, 0.4),
   },
 ];
 
