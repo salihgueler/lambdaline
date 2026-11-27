@@ -13,6 +13,7 @@ import { buildMalmo } from './malmo.ts';
 import { buildZurich } from './zurich.ts';
 import { buildVegas } from './vegas.ts';
 import { buildTokyo } from './tokyo.ts';
+import { buildBirmingham } from './birmingham.ts';
 
 /** The landmarks for a circuit, placed in world space, or null if it has none. */
 export function buildLandmark(circuitId: string, track: Track): THREE.Object3D | null {
@@ -20,6 +21,7 @@ export function buildLandmark(circuitId: string, track: Track): THREE.Object3D |
   if (circuitId === 'zurich') return buildZurich(track);
   if (circuitId === 'vegas') return buildVegas(track);
   if (circuitId === 'tokyo') return buildTokyo(track);
+  if (circuitId === 'birmingham') return buildBirmingham(track);
   if (circuitId !== 'duomo') return null;
   const milan = new THREE.Group();
   milan.name = 'milan';

@@ -166,6 +166,21 @@ export const LIVERIES: readonly Livery[] = [
     decal: 'none',
     mark: 0xbc002d,
   },
+  {
+    // Brum: claret with sky blue, the colors of Aston Villa, Birmingham's
+    // oldest top-flight club. The exact shades are ours.
+    id: 'brum',
+    name: 'Brum',
+    hull: 0x670e36,
+    metalness: 0.5,
+    pods: [0x95bfe5, 0x95bfe5],
+    lights: [0xb8d8f5, 0xb8d8f5],
+    glow: 0x95bfe5,
+    wing: [0x95bfe5, 0x670e36, 0x95bfe5],
+    trim: 0xffd27a,
+    decal: 'none',
+    mark: 0x95bfe5,
+  },
 ];
 
 export const DEFAULT_LIVERY: CarId = 'lambdaline';

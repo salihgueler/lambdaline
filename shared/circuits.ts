@@ -217,6 +217,38 @@ const TOKYO_RADII = [30, 30, 26, 22, 20, 24, 26, 30, 30, 18, 30, 18, 40, 18, 26,
 /** Points of the Yamanote drawing in world space, in the same 100 m units, for the scenery placed by it. */
 export const tokyoPoint = screenFrame(TOKYO_DRAWING, TOKYO_SCALE);
 
+// The Birmingham Superprix street circuit (Formula 3000, 1986 to 1990) from
+// above, north up, run anticlockwise like the real one. The route follows the
+// description on Wikipedia: south down Bristol Street (the A38, start and
+// finish), across the ring road at the Bristol Street Motors bend, east
+// through the Belgrave Interchange chicane, along the south carriageway of
+// Belgrave Middleway to the Haden Circus hairpin (Halfords Corner), back on
+// the north carriageway, up the slip road and round the double-apex right on
+// to Sherlock Street, north to the fast left on to Pershore Street, the tight
+// left on to Bromsgrove Street, and over the underpass bridge back on to
+// Bristol Street. One drawing unit is about a meter of the street plan, with
+// the turn positions our own reading of it. The two carriageways of the
+// Middleway are pulled apart so the road never meets itself.
+const BIRMINGHAM_DRAWING: Array<[number, number]> = [
+  [0, 20], // the tight left off the underpass bridge on to Bristol Street
+  [60, 560], // the Bristol Street Motors bend, over the ring road
+  [190, 660], // left on to the collector road
+  [330, 700], // the Belgrave Interchange chicane, down the slip road
+  [960, 760], // Belgrave Middleway, south carriageway, braking for Halfords Corner
+  [1010, 705], // Haden Circus, the hairpin
+  [950, 650], // out of the hairpin on the north carriageway
+  [470, 620], // the left-right kink up the slip road
+  [420, 560], // the double-apex right on to Sherlock Street
+  [470, 60], // the fast left on to Pershore Street
+  [330, -60], // the tight left on to Bromsgrove Street
+  [40, -20], // the kink on to the bridge over the underpass
+];
+const BIRMINGHAM_SCALE = 0.55;
+const BIRMINGHAM = fromScreen(BIRMINGHAM_DRAWING, BIRMINGHAM_SCALE);
+const BIRMINGHAM_RADII = [20, 40, 26, 22, 26, 24, 26, 22, 28, 45, 20, 22];
+/** Points of the Superprix drawing in world space, for the scenery placed by it. */
+export const birminghamPoint = screenFrame(BIRMINGHAM_DRAWING, BIRMINGHAM_SCALE);
+
 export const CIRCUITS: readonly CircuitDef[] = [
   {
     id: 'pankow',
@@ -287,6 +319,15 @@ export const CIRCUITS: readonly CircuitDef[] = [
     blurb: 'The Yamanote loop, past Shibuya and Shinjuku, with Tokyo Tower inside the ring.',
     // The grid sits on the straight just south of Tokyo Station.
     build: () => shapedTrack(0x70c10, TOKYO, TOKYO_RADII, 0, 0.4),
+  },
+  {
+    id: 'birmingham',
+    number: 9,
+    name: 'Birmingham',
+    short: 'Birmingham',
+    blurb: 'The Superprix streets: down Bristol Street, round Haden Circus, back up Sherlock Street.',
+    // The grid sits on Bristol Street, where the real start and finish was.
+    build: () => shapedTrack(0xb1a6, BIRMINGHAM, BIRMINGHAM_RADII, 0, 0.3),
   },
 ];
 

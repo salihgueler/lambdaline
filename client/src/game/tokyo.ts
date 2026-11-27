@@ -400,7 +400,7 @@ export interface Site {
 
 export type SiteName = 'station' | 'torii' | 'crossing' | 'scrambleSquare' | 'shinjuku' | 'tower' | 'palace' | 'skytree';
 
-function nearest(track: Track, x: number, z: number): { i: number; d: number } {
+export function nearest(track: Track, x: number, z: number): { i: number; d: number } {
   let best = Infinity;
   let bi = 0;
   for (let i = 0; i < track.n; i++) {
@@ -440,7 +440,7 @@ export function roadDistance(track: Track, s: Site): { i: number; d: number } {
 }
 
 /** Push a site away from the road until its edge is `need` meters from the center line. */
-function clearOfRoad(track: Track, s: Site, need: number): void {
+export function clearOfRoad(track: Track, s: Site, need: number): void {
   for (let it = 0; it < 80; it++) {
     const { i, d } = roadDistance(track, s);
     if (d >= need) return;
@@ -453,7 +453,7 @@ function clearOfRoad(track: Track, s: Site, need: number): void {
 }
 
 /** A site's footprint as a world-space axis-aligned rectangle. */
-function bounds(s: Site): { x0: number; x1: number; z0: number; z1: number } {
+export function bounds(s: Site): { x0: number; x1: number; z0: number; z1: number } {
   const c = Math.abs(Math.cos(s.yaw));
   const n = Math.abs(Math.sin(s.yaw));
   const ex = s.hw * c + s.hd * n;
@@ -478,7 +478,7 @@ function across(track: Track, i: number): { x: number; z: number } {
 }
 
 /** A pad beside the road at a sample, its local +x pointing `side` (+1 in, -1 out of the ring). */
-function besideRoad(track: Track, i: number, side: number, hw: number, hd: number): Site {
+export function besideRoad(track: Track, i: number, side: number, hw: number, hd: number): Site {
   const a = across(track, i);
   const s = side * inwardSign(track);
   const ox = a.x * s;
@@ -563,7 +563,7 @@ function pad(parts: Parts, s: Site, every = 60): void {
   }
 }
 
-function placeOn(group: THREE.Group, s: Site): THREE.Group {
+export function placeOn(group: THREE.Group, s: Site): THREE.Group {
   group.position.set(s.x, s.y, s.z);
   group.rotation.y = s.yaw;
   return group;
@@ -573,7 +573,7 @@ function placeOn(group: THREE.Group, s: Site): THREE.Group {
 // Shared pieces
 
 /** A thin box from a to b. */
-function strut(a: THREE.Vector3, b: THREE.Vector3, t: number): THREE.BufferGeometry {
+export function strut(a: THREE.Vector3, b: THREE.Vector3, t: number): THREE.BufferGeometry {
   const dir = new THREE.Vector3().subVectors(b, a);
   const geo = new THREE.BoxGeometry(t, t, dir.length());
   geo.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir.normalize()));
@@ -1275,7 +1275,7 @@ function placeUeno(track: Track): THREE.Group {
 // The skyline
 
 /** Track extents, for placing the far scenery. */
-function extents(track: Track): { xMin: number; xMax: number; zMin: number; zMax: number } {
+export function extents(track: Track): { xMin: number; xMax: number; zMin: number; zMax: number } {
   let xMin = Infinity;
   let xMax = -Infinity;
   let zMin = Infinity;
