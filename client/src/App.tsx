@@ -578,6 +578,8 @@ export function App() {
           </header>
 
           <section className="left">
+            {/* The panels scroll on a short window; the RACE button below them never does. */}
+            <div className="left-scroll">
             <div className="circuit panel">
               <div className="circuit-pick" role="tablist" aria-label="Circuit">
                 {circuits.map((c) => (
@@ -635,6 +637,7 @@ export function App() {
             </div>
 
             <form
+              id="entry-form"
               className="entry panel"
               onSubmit={(e) => {
                 e.preventDefault();
@@ -699,10 +702,11 @@ export function App() {
               <div className="ghostsel">
                 Racing against <b>{ghostNames.length === 0 ? 'nobody' : ghostNames.length <= 3 ? ghostNames.join(', ') : `${ghostNames.slice(0, 2).join(', ')} and ${ghostNames.length - 2} more`}</b>. Pick ghosts on the board.
               </div>
-              <button className="go" type="submit" disabled={!nameOk}>
-                RACE <kbd>ENTER</kbd>
-              </button>
             </form>
+            </div>
+            <button className="go" type="submit" form="entry-form" disabled={!nameOk}>
+              RACE <kbd>ENTER</kbd>
+            </button>
           </section>
 
           <aside className="right">
