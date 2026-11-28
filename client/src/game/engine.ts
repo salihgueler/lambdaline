@@ -265,14 +265,17 @@ export class Engine {
     if (e.code === 'KeyR' && (this.mode === 'race' || this.mode === 'finished' || this.mode === 'countdown')) {
       this.startRace();
     } else if (e.code === 'Escape' || e.code === 'KeyP') {
-      if (this.mode === 'race' || this.mode === 'countdown') {
-        this.pausedFrom = this.mode;
-        this.setMode('paused');
-      } else if (this.mode === 'paused') {
-        this.resume();
-      }
+      if (this.mode === 'race' || this.mode === 'countdown') this.pause();
+      else if (this.mode === 'paused') this.resume();
     }
   };
+
+  /** Stop the clock mid-race. Does nothing outside a race or countdown. */
+  pause(): void {
+    if (this.mode !== 'race' && this.mode !== 'countdown') return;
+    this.pausedFrom = this.mode;
+    this.setMode('paused');
+  }
 
   resume(): void {
     if (this.mode !== 'paused') return;
