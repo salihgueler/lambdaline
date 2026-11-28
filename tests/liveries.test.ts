@@ -7,7 +7,7 @@ test('the liveries have unique ids and the default is the original paint', () =>
   assert.equal(new Set(LIVERIES.map((l) => l.id)).size, LIVERIES.length);
   assert.deepEqual(
     LIVERIES.map((l) => l.id),
-    ['lambdaline', 'kiro', 'aws', 'italia', 'codemotion', 'sverige'],
+    ['lambdaline', 'kiro', 'aws', 'italia', 'codemotion', 'sverige', 'schweiz', 'vegas', 'nippon', 'brum'],
   );
   assert.equal(DEFAULT_LIVERY, 'lambdaline');
 });
@@ -19,8 +19,8 @@ test('an unknown or missing saved livery falls back to the default', () => {
 });
 
 test('cycling wraps around in both directions', () => {
-  assert.equal(cycleLivery('sverige', 1).id, 'lambdaline');
-  assert.equal(cycleLivery('lambdaline', -1).id, 'sverige');
+  assert.equal(cycleLivery('brum', 1).id, 'lambdaline');
+  assert.equal(cycleLivery('lambdaline', -1).id, 'brum');
   assert.equal(cycleLivery('kiro', 1).id, 'aws');
 });
 

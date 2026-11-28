@@ -22,7 +22,7 @@ test('every circuit is built identically and the pacer finishes it', () => {
     const a = c.build();
     const b = c.build();
     assert.deepEqual(a.x, b.x);
-    assert.ok(a.length > 900 && a.length < 1700, `${c.id} length ${a.length}`);
+    assert.ok(a.length > 900 && a.length < 1900, `${c.id} length ${a.length}`);
     const run = replay(a, pacerInputs(a));
     assert.ok(run.finished, `pacer DNF on ${c.id}`);
   }

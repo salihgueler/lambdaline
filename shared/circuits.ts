@@ -123,6 +123,132 @@ export const longshipPoint = screenFrame(LONGSHIP_DRAWING, LONGSHIP_SCALE);
 /** The sail's opening inside the road, in drawing coordinates: aft, fore, yard and foot. */
 export const LONGSHIP_SAIL = { aft: 300, fore: 520, yard: 140, foot: 270 } as const;
 
+// Lake Zurich from above, north up: the city end at the top left, where the
+// Limmat leaves the lake under the Quaibrücke, the west shore down past
+// Thalwil, Horgen and the Au peninsula, the narrows at Rapperswil, the
+// Obersee, and back up the east shore (the Gold Coast). Squashed along its
+// length, the real lake is about ten times longer than it is wide.
+const LAKE_DRAWING: Array<[number, number]> = [
+  [40, 0], // Bellevue, the city end
+  [0, 40], // Bürkliplatz, turning down the west shore
+  [70, 170], // Thalwil
+  [190, 290], // Horgen
+  [300, 340], // Wädenswil
+  [350, 300], // tip of the Au peninsula
+  [410, 360], // Richterswil
+  [520, 390], // Pfäffikon
+  [570, 368], // Hurden, the narrows
+  [680, 385], // Obersee, south shore
+  [720, 345], // Schmerikon, the far end
+  [670, 320], // Obersee, north shore
+  [580, 332], // Rapperswil, the narrows
+  [470, 290], // Stäfa
+  [320, 200], // Meilen
+  [180, 90], // Küsnacht
+  [100, 20], // Zollikon
+];
+const LAKE_SCALE = 0.97;
+const LAKE_ZURICH = fromScreen(LAKE_DRAWING, LAKE_SCALE);
+/** Points of the lake drawing in world space, for the scenery placed by it. */
+export const lakePoint = screenFrame(LAKE_DRAWING, LAKE_SCALE);
+/** The Quaibrücke spans the outflow from Bellevue to Bürkliplatz, the first two points of the drawing. */
+export const LAKE_OUTFLOW = { bellevue: LAKE_DRAWING[0], buerkliplatz: LAKE_DRAWING[1] } as const;
+const LAKE_ZURICH_RADII = [22, 24, 120, 100, 40, 26, 40, 80, 50, 40, 20, 40, 50, 100, 120, 100, 40];
+
+// The Strip from above, north up, squashed along its length and stretched
+// across it so the two legs stay clear of each other. The road goes north up
+// Las Vegas Boulevard (the east leg) and comes back down the I-15 side (the
+// west leg). The grid is just past the Welcome to Fabulous Las Vegas sign at
+// the south end, so every lap starts and ends under it. Vertices:
+// 0 Welcome sign and Mandalay Bay, 1 Luxor, 2 Excalibur, New York-New York and
+// MGM Grand, 3 the Bellagio bend, 4 Caesars Palace and Paris, 5 the Venetian
+// and the Sphere, 6 the Stratosphere hairpin, 7 the north end of the I-15 leg,
+// then down the west leg past the Spaghetti Bowl bends to 12, the airport end.
+const VEGAS_DRAWING: Array<[number, number]> = [
+  [4, 10],
+  [-3, -12],
+  [-1, -28],
+  [-12, -38],
+  [-2, -52],
+  [8, -62],
+  [26, -80],
+  [-2, -86],
+  [-30, -66],
+  [-24, -48],
+  [-36, -34],
+  [-30, -14],
+  [-34, 6],
+];
+const VEGAS_SCALE = 6.6;
+const VEGAS = fromScreen(VEGAS_DRAWING, VEGAS_SCALE);
+const VEGAS_RADII = [30, 40, 40, 30, 30, 30, 22, 22, 36, 30, 30, 40, 30];
+/** Points of the Strip drawing in world space, for the scenery placed by it. */
+export const vegasPoint = screenFrame(VEGAS_DRAWING, VEGAS_SCALE);
+
+// The Yamanote line from above, north up, drawn from the real station
+// positions: one drawing unit is 100 m of the real map (x = (longitude - 139.70)
+// * 903, y = -(latitude - 35.62) * 1110), shrunk to 1:20. The road runs the
+// Outer Loop, clockwise, and the grid sits just south of Tokyo Station.
+// Vertices: 0 Tokyo, 1 Shimbashi, 2 Hamamatsucho, 3 Shinagawa, 4 Osaki,
+// 5 Meguro, 6 Ebisu, 7 Shibuya, 8 Harajuku, 9 Shinjuku, 10 Takadanobaba,
+// 11 Ikebukuro, 12 Sugamo, 13 Tabata, 14 Nippori, 15 Ueno, 16 Akihabara.
+const TOKYO_DRAWING: Array<[number, number]> = [
+  [60.5, -67.7],
+  [52.4, -51.1],
+  [51.5, -38.9],
+  [35.2, -8.9],
+  [25.3, 0],
+  [14.4, -15.5],
+  [9, -30],
+  [1.8, -42.2],
+  [2.7, -55.5],
+  [-4, -77.7],
+  [3.6, -103.2],
+  [2, -122],
+  [35.2, -126.5],
+  [55, -137],
+  [64, -120],
+  [69.5, -104.3],
+  [65.9, -86.6],
+];
+const TOKYO_SCALE = 5.2;
+const TOKYO = fromScreen(TOKYO_DRAWING, TOKYO_SCALE);
+const TOKYO_RADII = [30, 30, 26, 22, 20, 24, 26, 30, 30, 18, 30, 18, 40, 18, 26, 30, 30];
+/** Points of the Yamanote drawing in world space, in the same 100 m units, for the scenery placed by it. */
+export const tokyoPoint = screenFrame(TOKYO_DRAWING, TOKYO_SCALE);
+
+// The Birmingham Superprix street circuit (Formula 3000, 1986 to 1990) from
+// above, north up, run anticlockwise like the real one. The route follows the
+// description on Wikipedia: south down Bristol Street (the A38, start and
+// finish), across the ring road at the Bristol Street Motors bend, east
+// through the Belgrave Interchange chicane, along the south carriageway of
+// Belgrave Middleway to the Haden Circus hairpin (Halfords Corner), back on
+// the north carriageway, up the slip road and round the double-apex right on
+// to Sherlock Street, north to the fast left on to Pershore Street, the tight
+// left on to Bromsgrove Street, and over the underpass bridge back on to
+// Bristol Street. One drawing unit is about a meter of the street plan, with
+// the turn positions our own reading of it. The two carriageways of the
+// Middleway are pulled apart so the road never meets itself.
+const BIRMINGHAM_DRAWING: Array<[number, number]> = [
+  [0, 20], // the tight left off the underpass bridge on to Bristol Street
+  [60, 560], // the Bristol Street Motors bend, over the ring road
+  [190, 660], // left on to the collector road
+  [330, 700], // the Belgrave Interchange chicane, down the slip road
+  [960, 760], // Belgrave Middleway, south carriageway, braking for Halfords Corner
+  [1010, 705], // Haden Circus, the hairpin
+  [950, 650], // out of the hairpin on the north carriageway
+  [470, 620], // the left-right kink up the slip road
+  [420, 560], // the double-apex right on to Sherlock Street
+  [470, 60], // the fast left on to Pershore Street
+  [330, -60], // the tight left on to Bromsgrove Street
+  [40, -20], // the kink on to the bridge over the underpass
+];
+const BIRMINGHAM_SCALE = 0.55;
+const BIRMINGHAM = fromScreen(BIRMINGHAM_DRAWING, BIRMINGHAM_SCALE);
+const BIRMINGHAM_RADII = [20, 40, 26, 22, 26, 24, 26, 22, 28, 45, 20, 22];
+/** Points of the Superprix drawing in world space, for the scenery placed by it. */
+export const birminghamPoint = screenFrame(BIRMINGHAM_DRAWING, BIRMINGHAM_SCALE);
+
 export const CIRCUITS: readonly CircuitDef[] = [
   {
     id: 'pankow',
@@ -166,6 +292,42 @@ export const CIRCUITS: readonly CircuitDef[] = [
     blurb: 'A Viking longship, under the Øresund Bridge and past the Turning Torso.',
     // The grid sits at the stern end of the keel, so the lap ends on the bridge.
     build: () => shapedTrack(0x3a1f0, LONGSHIP, LONGSHIP_RADII, LONGSHIP_DRAWING.length - 1, 0.93),
+  },
+  {
+    id: 'zurich',
+    number: 6,
+    name: 'Zurich',
+    short: 'Zurich',
+    blurb: 'Around Lake Zurich: down the west shore to the Obersee, back along the Gold Coast.',
+    // The grid sits just past the city end, so the lap finishes coming round Bellevue.
+    build: () => shapedTrack(0x2e81c, LAKE_ZURICH, LAKE_ZURICH_RADII, 1, 0.25),
+  },
+  {
+    id: 'vegas',
+    number: 7,
+    name: 'Las Vegas',
+    short: 'Las Vegas',
+    blurb: 'Up the Strip under the neon, round the Stratosphere, back down the I-15.',
+    // The grid sits just past the Welcome sign, so the lap finishes under it.
+    build: () => shapedTrack(0x4e8a5, VEGAS, VEGAS_RADII, 0, 0.2),
+  },
+  {
+    id: 'tokyo',
+    number: 8,
+    name: 'Tokyo',
+    short: 'Tokyo',
+    blurb: 'The Yamanote loop, past Shibuya and Shinjuku, with Tokyo Tower inside the ring.',
+    // The grid sits on the straight just south of Tokyo Station.
+    build: () => shapedTrack(0x70c10, TOKYO, TOKYO_RADII, 0, 0.4),
+  },
+  {
+    id: 'birmingham',
+    number: 9,
+    name: 'Birmingham',
+    short: 'Birmingham',
+    blurb: 'The Superprix streets: down Bristol Street, round Haden Circus, back up Sherlock Street.',
+    // The grid sits on Bristol Street, where the real start and finish was.
+    build: () => shapedTrack(0xb1a6, BIRMINGHAM, BIRMINGHAM_RADII, 0, 0.3),
   },
 ];
 
