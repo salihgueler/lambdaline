@@ -465,6 +465,27 @@ input:focus-visible {
   border-color: var(--line-strong);
 }
 
+/* Body shape: label, name and the three shapes on one line under the paint. */
+.body-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.body-pick .car-name {
+  flex: 1;
+}
+
+.body-pick .bodies {
+  display: flex;
+  gap: 4px;
+}
+
+.body-pick .livery {
+  width: 52px;
+  padding: 3px 0;
+}
+
 /* Selected: a filled frame and a check. Focus only gets a thin outline, so it never looks picked. */
 .livery.on {
   border: 2px solid var(--signal);
@@ -1700,6 +1721,26 @@ kbd {
   }
   .livery {
     padding: 4px 0;
+  }
+  /* Room for the body row: tighter spacing in the entry form, nothing left out. */
+  .entry {
+    gap: 7px;
+    padding: 12px 18px;
+  }
+  .field input {
+    padding: 7px 12px;
+  }
+  .field {
+    gap: 4px;
+  }
+  .car-pick {
+    gap: 5px;
+  }
+  .body-pick .livery {
+    padding: 1px 0;
+  }
+  .ghostsel {
+    line-height: 1.35;
   }
 }
 

@@ -33,6 +33,8 @@ export interface Ghost {
   region: string;
   /** The car the run was driven in, when the client sent one. */
   car?: string;
+  /** Its body shape, when the client sent one. */
+  body?: string;
 }
 
 export interface SubmitResult {
@@ -95,7 +97,7 @@ export const api = {
     const w = await getJson<WhoAmI>('/api/whoami');
     return { ...w, rttMs: Math.round(performance.now() - t0) };
   },
-  async submit(body: { circuit: string; playerId: string; name: string; inputs: string; claimedTicks: number; car?: string }): Promise<SubmitResult> {
+  async submit(body: { circuit: string; playerId: string; name: string; inputs: string; claimedTicks: number; car?: string; body?: string }): Promise<SubmitResult> {
     const res = await fetch('/api/runs', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -139,6 +141,7 @@ const NAME_KEY = 'lambdaline.name';
 const MUTE_KEY = 'lambdaline.muted';
 const CIRCUIT_KEY = 'lambdaline.circuit';
 const CAR_KEY = 'lambdaline.car';
+const BODY_KEY = 'lambdaline.body';
 // Keys from before the rename, read once so a returning player keeps their id and tag.
 const OLD_PREFIX = 'ghostline.';
 
@@ -183,6 +186,13 @@ export const local = {
   },
   setCar(id: string): void {
     localStorage.setItem(CAR_KEY, id);
+  },
+  /** The body shape you picked, sent with each run like the car. */
+  body(): string | null {
+    return localStorage.getItem(BODY_KEY);
+  },
+  setBody(id: string): void {
+    localStorage.setItem(BODY_KEY, id);
   },
   // Your best is kept per physics version (an older run would not replay the
   // same way) and per driver tag, because each tag is its own board entry.

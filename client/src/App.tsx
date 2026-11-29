@@ -7,8 +7,9 @@ import { NAME_RE, entryId, nameKey, normalizeBuilderId } from '../../shared/entr
 import { api, live, local, type BuilderIdStatus, type CircuitInfo, type Entry, type LiveRun, type Period, type SubmitResult } from './api.ts';
 import { Engine, type FinishResult, type GhostData, type HudState, type Mode } from './game/engine.ts';
 import { LIVERIES, cycleLivery, liveryById } from './game/liveries.ts';
+import { BODIES, bodyById, cycleBody } from './game/bodies.ts';
 import { Hud } from './ui/Hud.tsx';
-import { CarBadge, Logo, Minimap } from './ui/Brand.tsx';
+import { BodyBadge, CarBadge, Logo, Minimap } from './ui/Brand.tsx';
 import { deliverCard, shareCard } from './ui/shareCard.ts';
 
 /** Ghost id of the last driver at a booth. Not a board entry, so it can never clash with one. */
@@ -108,6 +109,7 @@ export function App() {
   const [verify, setVerify] = useState<Verify>({ state: 'idle' });
   const [muted, setMuted] = useState(local.muted());
   const [liveryId, setLiveryId] = useState(() => liveryById(local.car()).id);
+  const [bodyId, setBodyId] = useState(() => bodyById(local.body()).id);
   const [error, setError] = useState<string | null>(null);
   const playerId = useMemo(() => local.playerId(), []);
   const toastId = useRef(0);
@@ -123,6 +125,8 @@ export function App() {
   // Read by the submit effect without making it run again when you change car on the finish screen.
   const liveryRef = useRef(liveryId);
   liveryRef.current = liveryId;
+  const bodyRef = useRef(bodyId);
+  bodyRef.current = bodyId;
 
   // Boot: engine, circuit list, region probe.
   useEffect(() => {
@@ -137,6 +141,7 @@ export function App() {
       },
       local.muted(),
       liveryById(local.car()),
+      bodyById(local.body()).id,
     );
     engine.current = eng;
     eng.autopilot = new URLSearchParams(location.search).has('demo');
@@ -189,6 +194,14 @@ export function App() {
     engine.current?.setLivery(liveryById(liveryId));
     local.setCar(liveryId);
   }, [liveryId]);
+  // The same for the body shape.
+  const shapedAs = useRef(bodyId);
+  useEffect(() => {
+    if (shapedAs.current === bodyId) return;
+    shapedAs.current = bodyId;
+    engine.current?.setBody(bodyId);
+    local.setBody(bodyId);
+  }, [bodyId]);
 
   // Build the chosen circuit and load its board. Runs again when the player picks another one.
   useEffect(() => {
@@ -309,13 +322,13 @@ export function App() {
           const b = local.best(circuit.id, name);
           if (b && (!entry || b.ticks <= entry.ticks)) {
             const inputs = decodeInputs(b.inputs);
-            if (inputs) return { id, name: entry?.name ?? name.trim(), ticks: b.ticks, rank, inputs, self: true, car: liveryRef.current };
+            if (inputs) return { id, name: entry?.name ?? name.trim(), ticks: b.ticks, rank, inputs, self: true, car: liveryRef.current, body: bodyRef.current };
           }
         }
         const g = await api.ghost(circuit.id, id, period);
         const inputs = decodeInputs(g.inputs);
         if (!inputs) return null;
-        const data: GhostData = { id, name: g.name, ticks: g.ticks, rank, inputs, self: id === myId, car: g.car };
+        const data: GhostData = { id, name: g.name, ticks: g.ticks, rank, inputs, self: id === myId, car: g.car, body: g.body };
         ghostCache.current.set(key, data);
         return data;
       } catch {
@@ -411,9 +424,9 @@ export function App() {
     setVerify({ state: 'sending' });
     const prevBest = local.best(circuit.id, name);
     if (!demo && (!prevBest || finish.ticks < prevBest.ticks)) local.setBest(circuit.id, name.trim(), finish.ticks, finish.encoded);
-    if (booth) setBoothLast({ circuit: circuit.id, ghost: { id: LAST_ID, name: name.trim(), ticks: finish.ticks, rank: 0, inputs: finish.inputs, car: liveryRef.current } });
+    if (booth) setBoothLast({ circuit: circuit.id, ghost: { id: LAST_ID, name: name.trim(), ticks: finish.ticks, rank: 0, inputs: finish.inputs, car: liveryRef.current, body: bodyRef.current } });
     api
-      .submit({ circuit: circuit.id, playerId, name: name.trim(), inputs: finish.encoded, claimedTicks: finish.ticks, car: liveryRef.current })
+      .submit({ circuit: circuit.id, playerId, name: name.trim(), inputs: finish.encoded, claimedTicks: finish.ticks, car: liveryRef.current, body: bodyRef.current })
       .then((result) => {
         if (cancelled) return;
         setVerify({ state: 'done', result });
@@ -438,7 +451,7 @@ export function App() {
         frame: eng.snapshot(),
         time: formatTicks(result?.verified ? result.ticks : finish.ticks),
         driver: name.trim(),
-        car: liveryById(liveryId).name,
+        car: `${liveryById(liveryId).name} ${bodyById(bodyId).name}`,
         circuit: circuit.name,
         proof: result?.verified ? (result.region === 'local' ? 'Replayed by the local dev server' : `Replayed on AWS Lambda in ${result.region}`) : null,
       });
@@ -446,7 +459,7 @@ export function App() {
     } catch {
       setShareState('failed');
     }
-  }, [finish, circuit, verify, name, liveryId]);
+  }, [finish, circuit, verify, name, liveryId, bodyId]);
 
   // Keyboard shortcuts for menus.
   useEffect(() => {
@@ -459,7 +472,7 @@ export function App() {
       }
       if (e.code === 'Enter' && mode === 'attract') void race();
       // [ and ] (or 1-4 outside the name field) switch circuits on the title screen.
-      // C picks the next car and Shift+C the previous one.
+      // C picks the next car and Shift+C the previous one; B and Shift+B do the same for the body.
       if (mode === 'attract' && !(e.target instanceof HTMLInputElement)) {
         if (!LOCKED_CIRCUIT) {
           const i = CIRCUITS.findIndex((c) => c.id === circuitId);
@@ -469,6 +482,7 @@ export function App() {
           if (digit && CIRCUITS[Number(digit[1]) - 1]) setCircuitId(CIRCUITS[Number(digit[1]) - 1].id);
         }
         if (e.code === 'KeyC') setLiveryId(cycleLivery(liveryId, e.shiftKey ? -1 : 1).id);
+        if (e.code === 'KeyB') setBodyId(cycleBody(bodyId, e.shiftKey ? -1 : 1).id);
       }
       if (e.code === 'Escape' && mode === 'finished') toMenu();
       if (e.code === 'KeyP' && mode === 'finished') void share();
@@ -484,7 +498,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [muted, mode, race, toMenu, newDriver, circuitId, liveryId, share]);
+  }, [muted, mode, race, toMenu, newDriver, circuitId, liveryId, bodyId, share]);
 
   // Race again picks up your fresh ghost.
   const raceAgain = useCallback(async () => {
@@ -731,6 +745,27 @@ export function App() {
                       onClick={() => setLiveryId(l.id)}
                     >
                       <CarBadge livery={l} />
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {/* One line, so the form still fits a laptop-height window. B switches it. */}
+              <div className="body-pick">
+                <span className="label">Body</span>
+                <span className="car-name">{bodyById(bodyId).name}</span>
+                <div className="bodies" role="radiogroup" aria-label="Body (B to switch)">
+                  {BODIES.map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={b.id === bodyId}
+                      aria-label={b.name}
+                      title={b.name}
+                      className={`livery ${b.id === bodyId ? 'on' : ''}`}
+                      onClick={() => setBodyId(b.id)}
+                    >
+                      <BodyBadge body={b.id} livery={liveryById(liveryId)} />
                     </button>
                   ))}
                 </div>

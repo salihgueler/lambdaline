@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import type { Track } from '../../../shared/track.ts';
 import type { Livery } from '../game/liveries.ts';
+import type { BodyId } from '../../../shared/cars.ts';
 import { cssHex } from '../game/palette.ts';
 
 /** Your car from above, nose to the right, in a livery's colors. The car's left side is on top. */
@@ -26,6 +27,46 @@ export function CarBadge({ livery }: { livery: Livery }) {
       <path d="M4 8.5 30 10.5 46 14 30 17.5 4 19.5Z" fill={hull} stroke="rgba(255,255,255,0.3)" strokeWidth="0.6" strokeLinejoin="round" />
       {livery.decal !== 'none' && <line x1="6" y1="14" x2="18" y2="14" stroke={cssHex(livery.mark)} strokeWidth="2" strokeLinecap="round" />}
       <ellipse cx="25" cy="14" rx="6" ry="2.6" fill="#0a1a2a" stroke="rgba(125,249,255,0.35)" strokeWidth="0.5" />
+    </svg>
+  );
+}
+
+/** A body shape from above, nose to the right, in the paint you picked. Left side on top. */
+export function BodyBadge({ body, livery }: { body: BodyId; livery: Livery }) {
+  const [podL, podR] = livery.pods.map(cssHex);
+  const hull = cssHex(livery.hull);
+  const glow = cssHex(livery.glow);
+  const edge = 'rgba(255,255,255,0.3)';
+  const glass = <ellipse cx="27" cy="14" rx="5" ry="2.2" fill="#0a1a2a" stroke="rgba(125,249,255,0.35)" strokeWidth="0.5" />;
+  return (
+    <svg viewBox="0 0 48 28" width="48" height="28" aria-hidden="true">
+      {body === 'manta' && (
+        <>
+          <path d="M3 1.5 7 2 34 12 46 14 34 16 7 26 3 26.5 8 14Z" fill={hull} stroke={edge} strokeWidth="0.6" strokeLinejoin="round" />
+          <rect x="2" y="2.5" width="11" height="4" rx="2" fill={podL} />
+          <rect x="2" y="21.5" width="11" height="4" rx="2" fill={podR} />
+          {glass}
+        </>
+      )}
+      {body === 'halo' && (
+        <>
+          <rect x="3" y="5" width="4" height="18" rx="1" fill={hull} stroke={edge} strokeWidth="0.6" />
+          <rect x="6" y="7.5" width="26" height="4.5" rx="2.2" fill={podL} />
+          <rect x="6" y="16" width="26" height="4.5" rx="2.2" fill={podR} />
+          <path d="M5 11.5 30 12.5 46 14 30 15.5 5 16.5Z" fill={hull} stroke={edge} strokeWidth="0.6" strokeLinejoin="round" />
+          {glass}
+          <path d="M24 9.5 Q30 14 24 18.5" fill="none" stroke={glow} strokeWidth="1.6" strokeLinecap="round" />
+        </>
+      )}
+      {body === 'arrow' && (
+        <>
+          <rect x="1" y="5" width="4" height="18" rx="1" fill={hull} stroke={edge} strokeWidth="0.6" />
+          <rect x="5" y="3" width="28" height="6" rx="3" fill={podL} />
+          <rect x="5" y="19" width="28" height="6" rx="3" fill={podR} />
+          <path d="M4 8.5 30 10.5 46 14 30 17.5 4 19.5Z" fill={hull} stroke={edge} strokeWidth="0.6" strokeLinejoin="round" />
+          {glass}
+        </>
+      )}
     </svg>
   );
 }
