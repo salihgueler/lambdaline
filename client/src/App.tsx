@@ -513,8 +513,8 @@ export function App() {
     if (follow === id && !next.includes(id)) setFollow(null);
   };
 
-  // Touch keeps the throttle on; braking lifts it.
-  const touchBits = useRef(INPUT_UP);
+  // Touch drives only while GAS is held; braking lifts it.
+  const touchBits = useRef(0);
   const sendTouch = () => {
     let bits = touchBits.current;
     if (bits & INPUT_DOWN) bits &= ~INPUT_UP;
@@ -524,12 +524,11 @@ export function App() {
     touchBits.current = down ? touchBits.current | bit : touchBits.current & ~bit;
     sendTouch();
   };
-  // The throttle has to reach the engine before the first tap, or the car sits on
-  // the grid until a button is touched. A fresh countdown starts with only the
-  // throttle held; a resume (the tab blur cleared the engine's copy) sends it again.
+  // A fresh countdown starts with nothing held; a resume (the tab blur cleared the
+  // engine's copy) sends the buttons still held again.
   useEffect(() => {
     if (!isTouch || (mode !== 'countdown' && mode !== 'race')) return;
-    if (mode === 'countdown') touchBits.current = INPUT_UP;
+    if (mode === 'countdown') touchBits.current = 0;
     sendTouch();
     // sendTouch only reads refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -931,8 +930,7 @@ export function App() {
 
       {isTouch && racing && (
         // Holding a button must never select text or open Safari's callout menu.
-        // Held sideways like a controller: left thumb steers, right thumb brakes and drifts.
-        // The throttle is always on, so two thumbs are enough.
+        // Held sideways like a controller: left thumb steers, right thumb works GAS, BRAKE and DRIFT.
         <div className="touch" onContextMenu={(e) => e.preventDefault()}>
           <div className="grp steer">
             <TouchButton bit={INPUT_LEFT} press={press} label="Steer left">
@@ -946,8 +944,11 @@ export function App() {
             <TouchButton bit={INPUT_DOWN} press={press} label="Brake">
               BRAKE
             </TouchButton>
-            <TouchButton bit={INPUT_DRIFT} press={press} label="Drift">
+            <TouchButton bit={INPUT_DRIFT} press={press} label="Drift" className="drift">
               DRIFT
+            </TouchButton>
+            <TouchButton bit={INPUT_UP} press={press} label="Gas" className="gas">
+              GAS
             </TouchButton>
           </div>
           {mode !== 'paused' && (
@@ -996,11 +997,20 @@ async function goFullscreenLandscape(): Promise<void> {
  * One on-screen control. Pointer capture keeps the press alive when the thumb
  * slides a little, and cancel/lost-capture release it so a steer never sticks.
  */
-function TouchButton({ bit, press, label, children }: { bit: number; press: (bit: number, down: boolean) => void; label: string; children: ReactNode }) {
+interface TouchButtonProps {
+  bit: number;
+  press: (bit: number, down: boolean) => void;
+  label: string;
+  className?: string;
+  children: ReactNode;
+}
+
+function TouchButton({ bit, press, label, className, children }: TouchButtonProps) {
   const release = () => press(bit, false);
   return (
     <button
       type="button"
+      className={className}
       aria-label={label}
       onPointerDown={(e) => {
         e.preventDefault();

@@ -1433,6 +1433,15 @@ kbd {
   background: var(--ghost-soft);
 }
 
+.touch .gas {
+  border-color: var(--signal);
+  color: var(--signal);
+}
+
+.touch .gas:active {
+  background: var(--signal-soft);
+}
+
 .touch .touch-pause {
   position: fixed;
   top: calc(12px + env(safe-area-inset-top));
@@ -1522,12 +1531,19 @@ kbd {
     width: 84px;
     height: 84px;
   }
-  /* Staggered like face buttons: drift sits up and to the right of brake. */
+  /* Staggered like face buttons: GAS under the resting thumb on the right, BRAKE to its
+     left, DRIFT raised between them. */
   .touch .pedals {
     align-items: flex-end;
   }
-  .touch .pedals button:last-child {
-    margin-bottom: 44px;
+  .touch .pedals .drift {
+    margin-bottom: 52px;
+    width: 72px;
+    height: 72px;
+  }
+  .touch .pedals .gas {
+    width: 96px;
+    height: 96px;
   }
   .hud {
     padding: 0;
