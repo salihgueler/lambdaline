@@ -368,12 +368,15 @@ export function App() {
     if (!eng || !circuit || !nameOk) return;
     local.setName(name.trim());
     eng.sound.unlock();
+    // On a phone, race full screen and sideways where the browser allows it (Android Chrome).
+    // It must run inside the tap, before the first await. iPhone Safari has neither API.
+    if (isTouch) void goFullscreenLandscape();
     setFinish(null);
     setVerify({ state: 'idle' });
     const ghosts = await ghostsFor(selection);
     eng.setGhosts(ghosts);
     eng.startRace();
-  }, [circuit, nameOk, name, ghostsFor, selection]);
+  }, [circuit, nameOk, name, ghostsFor, selection, isTouch]);
 
   const toMenu = useCallback(() => {
     setFinish(null);
@@ -496,16 +499,49 @@ export function App() {
     if (follow === id && !next.includes(id)) setFollow(null);
   };
 
+  // Touch keeps the throttle on; braking lifts it.
   const touchBits = useRef(INPUT_UP);
-  const press = (bit: number, down: boolean) => {
-    touchBits.current = down ? touchBits.current | bit : touchBits.current & ~bit;
+  const sendTouch = () => {
     let bits = touchBits.current;
     if (bits & INPUT_DOWN) bits &= ~INPUT_UP;
     engine.current?.setTouch(bits);
   };
+  const press = (bit: number, down: boolean) => {
+    touchBits.current = down ? touchBits.current | bit : touchBits.current & ~bit;
+    sendTouch();
+  };
+  // The throttle has to reach the engine before the first tap, or the car sits on
+  // the grid until a button is touched. A fresh countdown starts with only the
+  // throttle held; a resume (the tab blur cleared the engine's copy) sends it again.
+  useEffect(() => {
+    if (!isTouch || (mode !== 'countdown' && mode !== 'race')) return;
+    if (mode === 'countdown') touchBits.current = INPUT_UP;
+    sendTouch();
+    // sendTouch only reads refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, isTouch]);
 
   const showTitle = mode === 'attract' || (mode === 'loading' && circuit !== null);
   const racing = mode === 'race' || mode === 'countdown' || mode === 'paused';
+
+  // Pause when the phone turns upright (the race is landscape only) or the tab is hidden,
+  // so the clock never runs while the driver can't see the track.
+  useEffect(() => {
+    const portrait = matchMedia(PHONE_PORTRAIT);
+    const stop = () => engine.current?.pause();
+    const onTurn = () => {
+      if (portrait.matches) stop();
+    };
+    const onHide = () => {
+      if (document.hidden) stop();
+    };
+    portrait.addEventListener('change', onTurn);
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      portrait.removeEventListener('change', onTurn);
+      document.removeEventListener('visibilitychange', onHide);
+    };
+  }, []);
 
   // No text selection or callouts during a race, and no field left holding keyboard focus
   // (Safari's press-and-hold accent menu opens on a focused field).
@@ -860,8 +896,10 @@ export function App() {
 
       {isTouch && racing && (
         // Holding a button must never select text or open Safari's callout menu.
+        // Held sideways like a controller: left thumb steers, right thumb brakes and drifts.
+        // The throttle is always on, so two thumbs are enough.
         <div className="touch" onContextMenu={(e) => e.preventDefault()}>
-          <div className="grp">
+          <div className="grp steer">
             <TouchButton bit={INPUT_LEFT} press={press} label="Steer left">
               ◀
             </TouchButton>
@@ -869,7 +907,7 @@ export function App() {
               ▶
             </TouchButton>
           </div>
-          <div className="grp">
+          <div className="grp pedals">
             <TouchButton bit={INPUT_DOWN} press={press} label="Brake">
               BRAKE
             </TouchButton>
@@ -877,10 +915,46 @@ export function App() {
               DRIFT
             </TouchButton>
           </div>
+          {mode !== 'paused' && (
+            <button type="button" className="touch-pause" aria-label="Pause" onClick={() => engine.current?.pause()}>
+              <svg viewBox="0 0 12 12" width="14" height="14" aria-hidden="true">
+                <rect x="2.5" y="2" width="2.4" height="8" fill="currentColor" />
+                <rect x="7.1" y="2" width="2.4" height="8" fill="currentColor" />
+              </svg>
+            </button>
+          )}
+        </div>
+      )}
+
+      {isTouch && (
+        <div className="rotate" role="alert">
+          <svg viewBox="0 0 48 48" width="56" height="56" aria-hidden="true">
+            <rect x="14" y="6" width="20" height="36" rx="3" fill="none" stroke="currentColor" strokeWidth="2" />
+            <path d="M40 30a14 14 0 0 1-10 12" fill="none" stroke="currentColor" strokeWidth="2" />
+            <path d="M27 40l3 2.5-1 3.5" fill="none" stroke="currentColor" strokeWidth="2" />
+          </svg>
+          <b>Turn your phone sideways</b>
+          <span>LambdaLine plays in landscape, with the controls under your thumbs.</span>
         </div>
       )}
     </>
   );
+}
+
+/** A phone held upright. Must match the .rotate rule in styles.css. */
+const PHONE_PORTRAIT = '(pointer: coarse) and (orientation: portrait) and (max-width: 600px)';
+
+/** Full screen, then hold landscape. Either step can be refused; the race runs anyway. */
+async function goFullscreenLandscape(): Promise<void> {
+  try {
+    // Both are typed as always present, but iPhone Safari has neither, so check at run time.
+    if (!document.fullscreenElement && typeof document.documentElement.requestFullscreen === 'function') {
+      await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    }
+    if (typeof screen.orientation?.lock === 'function') await screen.orientation.lock('landscape');
+  } catch {
+    // iPhone Safari and desktop browsers say no. The rotate prompt covers portrait.
+  }
 }
 
 /**

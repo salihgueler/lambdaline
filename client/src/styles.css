@@ -1412,6 +1412,178 @@ kbd {
   background: var(--ghost-soft);
 }
 
+.touch .touch-pause {
+  position: fixed;
+  top: calc(12px + env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+}
+
+/* Touch screens get a pause button in the top-right corner; the position moves left of it. */
+@media (pointer: coarse) {
+  .hud-tr {
+    right: calc(max(12px, env(safe-area-inset-right)) + 52px);
+  }
+  /* No keyboard, so no key hints next to the pickers or on the pause buttons. */
+  .circuit-head .label:has(kbd),
+  .car-head .label:has(kbd),
+  .pause .btn kbd {
+    display: none;
+  }
+  /* Paused: the controls fade back so the menu reads first. */
+  .pause ~ .touch .grp {
+    opacity: 0.3;
+  }
+}
+
+/* Phone held upright: ask for landscape. Must match PHONE_PORTRAIT in App.tsx. */
+.rotate {
+  display: none;
+}
+
+@media (pointer: coarse) and (orientation: portrait) and (max-width: 600px) {
+  .rotate {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: 32px;
+    text-align: center;
+    background: var(--ink);
+    color: var(--text);
+  }
+  .rotate svg {
+    color: var(--ghost);
+    animation: rotate-hint 2.4s ease-in-out infinite;
+  }
+  .rotate b {
+    font-size: 18px;
+    letter-spacing: 0.08em;
+  }
+  .rotate span {
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.5;
+    max-width: 280px;
+  }
+}
+
+@keyframes rotate-hint {
+  0%,
+  30% {
+    transform: rotate(0deg);
+  }
+  60%,
+  100% {
+    transform: rotate(-90deg);
+  }
+}
+
+/* Phone held sideways: a controller layout. Left thumb steers, right thumb brakes
+   and drifts, and the HUD shrinks to the edges so the track stays in view. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 540px) {
+  .touch {
+    align-items: flex-end;
+    padding: 0 max(18px, env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+  }
+  .touch .grp {
+    gap: 14px;
+  }
+  .touch .grp button {
+    width: 84px;
+    height: 84px;
+  }
+  /* Staggered like face buttons: drift sits up and to the right of brake. */
+  .touch .pedals {
+    align-items: flex-end;
+  }
+  .touch .pedals button:last-child {
+    margin-bottom: 44px;
+  }
+  .hud {
+    padding: 0;
+  }
+  .hud-tl {
+    top: 10px;
+    left: max(16px, env(safe-area-inset-left));
+    gap: 18px;
+  }
+  .hud-block .big {
+    font-size: 22px;
+  }
+  .hud-block .big small {
+    font-size: 12px;
+  }
+  .laps {
+    display: none;
+  }
+  .hud-tc {
+    top: 8px;
+  }
+  .delta {
+    font-size: 18px;
+    min-width: 110px;
+    padding: 2px 10px;
+  }
+  .split {
+    font-size: 12px;
+    margin-top: 6px;
+  }
+  .hud-tr {
+    top: 10px;
+    right: calc(max(12px, env(safe-area-inset-right)) + 52px);
+  }
+  .pos {
+    font-size: 26px;
+  }
+  .pos small {
+    font-size: 12px;
+  }
+  /* The map moves up under the lap and time; the steering buttons take its corner. */
+  .hud-bl {
+    top: 62px;
+    bottom: auto;
+    left: max(16px, env(safe-area-inset-left));
+  }
+  .minimap {
+    width: 92px;
+    height: 92px;
+    padding: 6px;
+  }
+  /* The speedometer sits between the thumbs. */
+  .hud-br {
+    right: auto;
+    left: 50%;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+  }
+  .hud-br .meters {
+    display: none;
+  }
+  .speedo {
+    width: 140px;
+    height: 80px;
+  }
+  .speedo .val {
+    font-size: 30px;
+  }
+  .countdown {
+    padding-top: 10vh;
+  }
+  .countdown span {
+    font-size: 96px;
+    -webkit-text-stroke-width: 5px;
+  }
+}
+
 @media (max-width: 1100px) {
   /* One column that scrolls: brand, circuit and entry form, then the board.
      Grid rows here let the panels shrink below their content and pile up on
@@ -1552,6 +1724,104 @@ kbd {
   .served {
     flex-wrap: wrap;
     white-space: normal;
+  }
+}
+
+/* Phone held sideways, title screen: circuit and entry side by side, RACE right
+   under them, so it is on the first screen. The board follows below. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 540px) {
+  .title {
+    gap: 10px;
+    padding: calc(10px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  .logo {
+    gap: 10px;
+  }
+  .logo svg {
+    width: 26px;
+    height: 26px;
+  }
+  .wordmark {
+    font-size: 22px;
+  }
+  .tagline {
+    display: none;
+  }
+  .left {
+    gap: 10px;
+  }
+  .left-scroll {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .circuit {
+    padding: 10px 12px;
+  }
+  .circuit-pick {
+    gap: 4px;
+    margin-bottom: 8px;
+  }
+  .pick {
+    padding: 5px 6px;
+    font-size: 10px;
+  }
+  .circuit-name {
+    font-size: 16px;
+    margin: 2px 0 6px;
+  }
+  .circuit-blurb {
+    display: none;
+  }
+  .circuit-body {
+    grid-template-columns: 1fr;
+  }
+  /* The 3D circuit is behind the panels already; the stats are enough here. */
+  .circuit-body > svg {
+    display: none;
+  }
+  .stats {
+    grid-template-columns: repeat(4, auto);
+    gap: 6px 12px;
+  }
+  .stat .v {
+    font-size: 14px;
+  }
+  .entry {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .field {
+    gap: 4px;
+  }
+  .field input {
+    font-size: 16px;
+    padding: 7px 10px;
+  }
+  .liveries {
+    grid-template-columns: repeat(10, 1fr);
+    gap: 3px;
+  }
+  .livery {
+    padding: 3px 0;
+  }
+  .ghostsel {
+    font-size: 11px;
+    line-height: 1.4;
+  }
+  .go {
+    padding: 12px 18px;
+    font-size: 16px;
+  }
+  .go kbd {
+    display: none;
+  }
+  /* The race HUD map, which the narrow-window rule above makes bigger. */
+  .hud-bl .minimap {
+    width: 92px;
+    height: 92px;
+    padding: 6px;
   }
 }
 
