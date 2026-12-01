@@ -12,7 +12,7 @@ import { SIM_VERSION, replay } from '../shared/sim.ts';
 import { ENTRY_RE, NAME_RE, entryId, nameKey } from '../shared/entry.ts';
 import type { Track } from '../shared/track.ts';
 import { normalizeBuilderId, type BuilderIdChecker } from './builder-id.ts';
-import { isCarId } from '../shared/cars.ts';
+import { isBodyId, isCarId } from '../shared/cars.ts';
 import { LiveHub } from './live.ts';
 import { DAILY_KEEP_SECONDS, DEFAULT_DAILY_TIME_ZONE, dayFormatter, parsePeriod, type Period } from './day.ts';
 import type { LeaderboardEntry, RunStore } from './store.ts';
@@ -188,11 +188,11 @@ export function createApp(opts: AppOptions) {
     if (!run) return c.json({ error: 'no ghost' }, 404);
     // Ghosts never change for a given best time, so browsers can cache them briefly.
     c.header('cache-control', 'public, max-age=30');
-    return c.json({ id: entry, playerId: run.playerId, name: run.name, ticks: run.ticks, lapTicks: run.lapTicks, inputs: run.inputs, region: run.region, car: run.car });
+    return c.json({ id: entry, playerId: run.playerId, name: run.name, ticks: run.ticks, lapTicks: run.lapTicks, inputs: run.inputs, region: run.region, car: run.car, body: run.body });
   });
 
   app.post('/api/runs', bodyLimit({ maxSize: 48 * 1024, onError: (c) => c.json({ error: 'run too large' }, 413) }), async (c) => {
-    let body: { circuit?: unknown; sim?: unknown; playerId?: unknown; name?: unknown; inputs?: unknown; claimedTicks?: unknown; car?: unknown };
+    let body: { circuit?: unknown; sim?: unknown; playerId?: unknown; name?: unknown; inputs?: unknown; claimedTicks?: unknown; car?: unknown; body?: unknown };
     try {
       body = await c.req.json();
     } catch {
@@ -208,6 +208,9 @@ export function createApp(opts: AppOptions) {
     // The car is optional (older clients send none) but must be one we know.
     if (body.car !== undefined && !isCarId(body.car)) return c.json({ error: 'unknown car' }, 400);
     const car = isCarId(body.car) ? body.car : undefined;
+    // The body shape works the same way: optional, and only one we know.
+    if (body.body !== undefined && !isBodyId(body.body)) return c.json({ error: 'unknown body' }, 400);
+    const shape = isBodyId(body.body) ? body.body : undefined;
     if (builderIds) {
       const alias = normalizeBuilderId(name);
       if (!alias) return c.json({ error: 'use your builder.aws.com alias as your driver tag' }, 400);
@@ -251,6 +254,7 @@ export function createApp(opts: AppOptions) {
       region,
       createdAt,
       car,
+      body: shape,
     });
     const rank = await store.rankOf(board(id), result.ticks);
     const pacerTicks = circuit(id).pacer.ticks;
@@ -273,6 +277,7 @@ export function createApp(opts: AppOptions) {
       region,
       createdAt,
       car,
+      body: shape,
       expiresAt: Math.floor(createdAt / 1000) + DAILY_KEEP_SECONDS,
     });
     const todayRank = (await store.rankOf(todayKey, result.ticks)) + behindPacer;

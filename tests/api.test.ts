@@ -176,3 +176,25 @@ test('the car is optional for older clients, and an unknown car is refused', asy
     assert.equal(bad.json.error, 'unknown car');
   }
 });
+
+test('a run keeps its body shape apart from its paint, and its ghost hands both back', async () => {
+  const { app } = setup();
+  const r = await post(app, { circuit: CIRCUIT, playerId: ID_A, name: 'Salih', inputs: encodeInputs(fast), car: 'vegas', body: 'manta' });
+  assert.equal(r.status, 200);
+  const ghost = (await (await app.request(`/api/ghost/${CIRCUIT}/${encodeURIComponent(String(r.json.entry))}`)).json()) as { car?: string; body?: string };
+  assert.equal(ghost.car, 'vegas');
+  assert.equal(ghost.body, 'manta');
+});
+
+test('the body is optional for older clients, and an unknown body is refused', async () => {
+  const { app } = setup();
+  const none = await post(app, { circuit: CIRCUIT, playerId: ID_A, name: 'Salih', inputs: encodeInputs(fast), car: 'kiro' });
+  assert.equal(none.status, 200);
+  const ghost = (await (await app.request(`/api/ghost/${CIRCUIT}/${encodeURIComponent(String(none.json.entry))}`)).json()) as { body?: string };
+  assert.equal(ghost.body, undefined);
+  for (const body of ['batmobile', '', 7, ['halo']]) {
+    const bad = await post(app, { circuit: CIRCUIT, playerId: ID_B, name: 'Other', inputs: encodeInputs(fast), body });
+    assert.equal(bad.status, 400, `body ${JSON.stringify(body)}`);
+    assert.equal(bad.json.error, 'unknown body');
+  }
+});

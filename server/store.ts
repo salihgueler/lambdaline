@@ -1,5 +1,5 @@
 /** Storage for verified runs. One best run per board entry (player + driver tag). */
-import type { CarId } from '../shared/cars.ts';
+import type { BodyId, CarId } from '../shared/cars.ts';
 
 export interface StoredRun {
   circuit: string;
@@ -15,6 +15,8 @@ export interface StoredRun {
   createdAt: number;
   /** The car it was driven in. Paint only; older runs have none. */
   car?: CarId;
+  /** The body shape. Looks only; runs from before bodies existed have none and show as arrows. */
+  body?: BodyId;
   /** Epoch seconds when the table's TTL may delete it. Only daily entries have one. */
   expiresAt?: number;
 }

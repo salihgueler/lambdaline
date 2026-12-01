@@ -17,7 +17,7 @@ import type { Livery } from './liveries.ts';
 import { buildLandmark, duomoSite } from './landmarks.ts';
 import { liveryById } from './liveries.ts';
 import { galleriaSite } from './milan.ts';
-import { isCarId } from '../../../shared/cars.ts';
+import { DEFAULT_BODY, isBodyId, isCarId, type BodyId } from '../../../shared/cars.ts';
 import { COLORS, cssHex, ghostColors } from './palette.ts';
 import { nameTag } from './textures.ts';
 import { AURORA_DISTANCE, buildSky, buildTrack, surfaceAt, type Sky, type World } from './world.ts';
@@ -35,6 +35,8 @@ export interface GhostData {
   self?: boolean;
   /** The car the run was driven in, when the server knows it. */
   car?: string;
+  /** Its body shape. Runs from before bodies existed have none and race as arrows. */
+  body?: string;
 }
 
 /** The last sector you crossed: its time, and how far ahead (-) or behind (+) the lead ghost you were there. */
@@ -163,6 +165,7 @@ export class Engine {
     private readonly cb: EngineCallbacks,
     muted: boolean,
     livery: Livery,
+    shape: BodyId = DEFAULT_BODY,
   ) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
@@ -188,7 +191,9 @@ export class Engine {
     this.sky = buildSky(this.scene, FOG);
     this.scene.add(this.sparks.points);
 
-    this.player = buildCar('player', COLORS.signal, livery);
+    this.livery = livery;
+    this.shape = shape;
+    this.player = buildCar('player', COLORS.signal, livery, shape);
     this.scene.add(this.player.root);
     this.playerTrails = trailsFor(this.player, livery);
     for (const t of this.playerTrails) this.scene.add(t.mesh);
@@ -283,8 +288,23 @@ export class Engine {
     this.setMode(this.pausedFrom);
   }
 
+  /** The paint and body your car has now, so changing one keeps the other. */
+  private livery: Livery;
+  private shape: BodyId;
+
   /** Repaint your car. Paint only, so it changes nothing about how the car drives. */
   setLivery(livery: Livery): void {
+    this.rebuildPlayer(livery, this.shape);
+  }
+
+  /** Swap your car's body. Looks only, like the paint. */
+  setBody(shape: BodyId): void {
+    this.rebuildPlayer(this.livery, shape);
+  }
+
+  private rebuildPlayer(livery: Livery, shape: BodyId): void {
+    this.livery = livery;
+    this.shape = shape;
     const visible = this.player.root.visible;
     this.scene.remove(this.player.root);
     disposeMaterials(this.player.root);
@@ -292,7 +312,7 @@ export class Engine {
       this.scene.remove(t.mesh);
       disposeTrail(t);
     }
-    this.player = buildCar('player', COLORS.signal, livery);
+    this.player = buildCar('player', COLORS.signal, livery, shape);
     this.player.root.visible = visible;
     this.scene.add(this.player.root);
     this.playerTrails = trailsFor(this.player, livery);
@@ -355,7 +375,7 @@ export class Engine {
     const colors = ghostColors(list);
     list.forEach((data, i) => {
       const color = colors[i];
-      const car = buildCar('ghost', color, isCarId(data.car) ? liveryById(data.car) : null);
+      const car = buildCar('ghost', color, isCarId(data.car) ? liveryById(data.car) : null, isBodyId(data.body) ? data.body : DEFAULT_BODY);
       const tag = nameTag(data.self ? `YOU · ${data.name}` : `#${data.rank} ${data.name}`, fmt(data.ticks), cssHex(color));
       const trail = new Trail(26, 0.09, color, 0.5);
       this.scene.add(car.root, tag, trail.mesh);
