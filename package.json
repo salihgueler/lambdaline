@@ -13,7 +13,8 @@
     "start": "AWS_LAMBDA_HTTP_ENDPOINT=127.0.0.1:8787 node dist/index.js",
     "test": "node --import tsx --test tests/*.test.ts",
     "package": "npm run build && node scripts/package.mjs",
-    "traffic": "tsx scripts/traffic/server.ts"
+    "traffic": "tsx scripts/traffic/server.ts",
+    "benchmark": "node scripts/bench/bench.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "3.1151.0",
